@@ -116,7 +116,7 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
 - **RTTY**: 45.45 baud / 170 Hz RTTY is decoded inside the browser by the DeepRTTY neural decoder (see "RTTY decoder").
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
-- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
+- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), for users with the TX right, behind a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
 - **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only; Yaesu CAT **full access** (serial menu `f`, off by default) passes every command, TX included (see [OmniRig](#omnirig-sdruno-cw-skimmer--over-wi-fi-yaesu-cat-over-tcp)).
 - **Phone and tablet**: a one-column layout, the audio kept playing with the screen off, and **Mobile mode** for mobile data (about 15 KB/s instead of 35).
 
@@ -561,6 +561,16 @@ lights up whenever the radio transmits on SUB, also when split was set on the ra
 **SPLIT +1k** copies MAIN to SUB, puts SUB 1 kHz up and turns split on. Neither button keys the
 radio, and the change is refused while the radio transmits.
 
+### 1 VFO / 2 VFO (FTX-1)
+
+The **2 VFO / 1 VFO** button (beside SPLIT, FTX-1 only) changes this page's view, as the owner asked on 2026-12-10:
+**1 VFO** shows VFO-A alone, laid out as for the FTDX10 (one receiver: VFO-B's frequency display and the SUB
+receiver's controls, scope, S meter and decoder are hidden), **2 VFO** shows both. The choice is kept in this
+browser. With split on (the radio transmits on SUB) the page always shows both VFOs, and the button is outlined
+amber; when split goes off, the 1 VFO view returns. The radio's own display (its DISP key) cannot be read or set
+over CAT (the FTX-1 CAT manual has no command for it), so the button changes the page only and sends nothing to the
+radio. The FTDX10 page shows one receiver anyway: the button is hidden there.
+
 ### Yaesu CAT on the COM port (serial menu `o`)
 
 The board's **COM** socket (the USB-serial one, where the serial menu runs) can answer **Yaesu CAT** like the radio,
@@ -636,10 +646,9 @@ link) and are kept in that browser:
 - **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
 - **Network:** NET rigctl (on, port, trace), Yaesu CAT (on, port, trace), TCI (on, port, read-only, allowed clients),
   the allowed client IPv4, Log4OM UDP
-  (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Admins see them; changing
-  them needs the **TX password** (serial menu), which the board checks (`POST /netcfg`, the owner's decision of
-  2026-12-04). Remote TX may stay off and **Authorize TX** is not needed (before 2026-12-06 it was, so a board with
-  remote TX off could not change them); with no TX password set, the tab says so and stays read-only. They are
+  (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Admins see and change them
+  (`POST /netcfg`, the owner's decision of 2026-12-04; the board checks the admin role. The TX password that guarded
+  them is gone since 2026-12-10). Remote TX may stay off. They are
   saved on the board and used from the next restart (**Restart the board now**). Not saved while transmitting (the
   page retries after the frame). Wi-Fi, passwords, remote TX, the TX and SWR limits, the host name, Yaesu CAT full
   access and TCI transmit stay in the serial menu; the tab shows them.
@@ -649,7 +658,7 @@ link) and are kept in that browser:
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON.
 
-The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
+Remote TX, the TX limit, the SWR limit and Wi-Fi stay in the serial menu. On a phone the
 header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
 lights on one line, the buttons on the next. In a narrow
 PC window the buttons go under the title. On a PC the buttons sit on the right, on the title's line (the build line
@@ -738,7 +747,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password or none set (remote TX may be off), 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /netcfg` | Change them (admin): JSON with any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value (an old `pass` key too), 403 for a user who is not an admin (remote TX may be off), 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
@@ -766,7 +775,7 @@ In the USB serial menu, use **n** to enable NET rigctl, **r** to change its TCP 
 (default **4532**), **i** for the allowed clients (IPv4 addresses or CIDR ranges, comma separated, e.g.
 `192.168.1.0/24,10.8.0.5`; empty = any) and **e** for read-only (reads answered, every frequency, mode, VFO or
 split change refused). Use **6** to save and restart. The server is off by default and accepts up to two clients.
-Settings → Network in the page (admin, with the TX password) changes the same settings.
+Settings → Network in the page (admin) changes the same settings.
 
 - **Log4OM** — open the CAT settings, choose **Hamlib** as the CAT engine and
   **NET rigctl** as the rig model. Set the connection to the board's IPv4 address
@@ -859,7 +868,7 @@ How the board answers:
 command the board does not answer itself (above) goes to the radio as it is, without the allow-list, and
 the radio's answer goes back to the program: other reads, settings, memories, menus (`EX`), power (`PS0;`)
 and **transmit** (`TX1;` / `TX2;`, CW keying `KY`, tuner `AC`). A program on the allowed IPv4 address can
-then make the radio transmit, without the TX password or the page's SWR protection. `TX0;`, `TX1;` and `TX2;`
+then make the radio transmit, without a user account's TX right or the page's SWR protection. `TX0;`, `TX1;` and `TX2;`
 always go to the radio in this mode (a program that keys with `TX1;` unkeys with `TX0;`). The board keeps two
 stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
 program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
@@ -883,7 +892,7 @@ It is **off by default**.
 **Turning it on.** Serial menu **x**: `ON` / `OFF`, `RO` (read-only on/off), `TX` (TCI transmit on/off, see below),
 `CLIENTS` (the allowed client IPv4 addresses or CIDR ranges, e.g. `192.168.1.0/24`; empty = any on the LAN), or a
 number for the port (default **40001**; not 80, 443 or the port of another server). Save with `6`. Or in the page: Settings → Network → TCI
-(needs the TX password) and **Restart the board now**. Applied at the next start. The log then shows
+(admin) and **Restart the board now**. Applied at the next start. The log then shows
 `TCI 2.1 on ws://<board>:40001/`.
 
 **What it serves.**
@@ -1411,8 +1420,9 @@ Up to 8 user accounts are stored on the board (NVS). Each has a role and a TX fl
 | Operator | also CAT control (frequency, mode, filters, tuner, antenna), FT8 / QSO log writes, the CAT LOG and its console |
 | Admin | also Settings → Network, the users, OTA, reboot, the board log |
 
-**TX** lets an operator or admin transmit: the TX panel (PTT, voice, tones, FT8) and TUNE. Transmitting still needs
-the TX password, the time limit, the heartbeat and the SWR protection, as before. Users without TX do not see the TX
+**TX** lets an operator or admin transmit: the TX panel (PTT, voice, tones, FT8, CW keyer) and TUNE, with remote TX
+on (serial menu `t`). Since 2026-12-10 (the owner's request) this right replaces the separate TX password: **Connect
+TX** in the TX panel needs no password. The time limit, the heartbeat and the SWR protection stay as before. Users without TX do not see the TX
 panel, and the board refuses their TX WebSocket.
 
 - **First start**: while there is no account, the page shows only the form that creates the admin, and the serial
@@ -1433,7 +1443,7 @@ panel, and the board refuses their TX WebSocket.
   for 5 minutes, so the slow password check is not repeated for each request. A browser that still remembers the old
   Basic login stays logged in that way (logout then only ends the cookie).
 - Five failed logins (password, token or Basic) from one address lock it out for 30 seconds (429); each further
-  failure locks it again. The TX password keeps its own lock-out (60 s).
+  failure locks it again.
 - Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`, `POST /users` …) require the
   `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection (not with a Bearer
   token, which a browser never sends on its own).
@@ -1450,13 +1460,13 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
   CW 10 Hz, SSB and DATA 100 Hz, AM 1 kHz, FM 12.5 kHz. A step chosen by hand holds until the mode changes.
 - **ZIN**, next to STEP on each receiver, sends CW AUTO ZERO IN (`ZI0;` MAIN, `ZI1;` SUB): the radio tunes that receiver onto the CW signal, as its own ZIN key does. It is enabled only while that receiver is in CW (CW-U / CW-L). The FTDX10 has one receiver, so only `ZI0;` is allowed there, whichever VFO is active. ZI is set only and cannot key the radio.
   For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
-  Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio, the TX setting and a configured TX password. The allow-list always permits `TX0;` to release PTT.
+  Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio and the TX setting (and comes only from the web TX panel). The allow-list always permits `TX0;` to release PTT.
   The ordinary CAT endpoint has no PTT operation.
 - **CAT console** (off by default: enable it with **k** in the serial menu, then save with 6). The CAT LOG
   panel then has a field to type commands and **SEND** them (several per line, e.g. `FA;MD0;`;
   Up / Down recall earlier lines; the radio's answers appear in the log). Each command must pass the same allow-list
   as everything else (refused ones are logged as BLOCKED), **transmit (`TX1` / `TX2`) is always refused there** so
-  keying stays with the TX panel (TX password, time limit, heartbeat), and if one command of a line is refused none
+  keying stays with the TX panel (the user's TX right, time limit, heartbeat), and if one command of a line is refused none
   is sent. At most 8 commands and 64 characters per line.
 - Frequency settings are range-checked against the radio's profile (FTX-1 30 kHz – 470 MHz, FTDX10 30 kHz – 75 MHz); anything outside it is rejected.
 - The allow list and the answer parsers are covered by a host test that runs without the board: `test/host_cat/run.sh`.
@@ -1511,21 +1521,22 @@ other modes, e.g. RTS / DTR in RTTY only and DAKY in SSB, AM, FM and DATA (FT8).
 key the radio only while it is in that mode, so do not plug, unplug or restart the board, or the PC, while
 the radio is in RTTY (or in CW with PC KEYING on).
 
-Remote PTT is off by default. At the serial menu, use `p` to set a TX password of at least 6
-characters, `t` to enable TX, and `m` to set the 10–600 second time limit (default 120). Save with
-option 6 to restart. Clearing the TX password also disables remote PTT. The page requires the web login
-and the TX password. Five failed TX password attempts from the same IP trigger the 60-second lockout.
+Remote PTT is off by default. At the serial menu, use `t` to enable TX and `m` to set the 10–600 second
+time limit (default 120). Save with option 6 to restart. Who may transmit is the **TX** right of each user
+account (Settings → Users, see [User accounts and roles](#user-accounts-and-roles)); there is no separate TX password any more
+(the owner's request, 2026-12-10: a password stored by older firmware is erased at the first start). In the TX
+panel, **Connect TX** opens the TX connection; the board refuses it for a user without the TX right or with remote
+TX off.
 One browser can hold PTT at a time. Hold the button or Space while the page has focus. During confirmed TX, the PTT button and the
 frequency readout for the radio-selected TX VFO turn red.
 The TX panel offers PTT only, a 1,000 Hz test tone, and a 700 + 1,900 Hz two-tone test. Set MAIN to USB, LSB, DATA-USB or DATA-LSB.
-Its **Power** slider shows the radio's TX power (CAT `PC`, read every 5 s) and, after **Authorize TX**, sets it:
+Its **Power** slider shows the radio's TX power (CAT `PC`, read every 5 s) and, after **Connect TX**, sets it:
 5–100 W on the FTDX10; on the FTX-1 5–10 W on the field head or 5–100 W with the SPA-1, as the radio reports.
 The power is written only over the authorized TX connection and only with remote TX enabled (never from
 `/cat`, the CAT console or the network CAT servers), and not while transmitting.
 
 The **TUNE** button starts the tuner selected in the radio. It is shown when TX is enabled in the serial
-menu and needs only the authenticated web-page login: it does **not** need **Authorize TX** or the TX
-password. The radio and tuner determine the tuning-carrier duration and SWR protection. On the FTX-1,
+menu and needs the web login of a user with the TX right: it does **not** need **Connect TX**. The radio and tuner determine the tuning-carrier duration and SWR protection. On the FTX-1,
 the selected antenna's tuner type is read from the radio; ATAS is not supported. TUNE is a dedicated
 web action and cannot be sent through rigctld / OmniRig or the CAT console.
 It sends `AC002;` on the FTDX10 and `AC103;` on the FTX-1 (INT, INT(FAST) or EXT: the radio starts the tuner
@@ -1538,7 +1549,7 @@ The FTX-1 also shows a separate antenna/tuner row, including when TX is disabled
 comes from that antenna's radio menu. The **TUNER ON / OFF** button controls the selected antenna's
 tuner. On the **FIELD** head (without SPA-1) there is one antenna: the page shows **ANT1** as a fixed
 label, with the tuner type from the general TUNER SELECT menu, and TUNER ON / OFF is still available.
-These controls require the authenticated web-page login, not the TX password or **Authorize TX**.
+These controls require the authenticated web-page login, not **Connect TX**.
 They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 switch
 the HF / 50 MHz antenna and can be used on any band (144 / 430 MHz have their own antenna port). TUNE and
 TUNER ON / OFF work on HF and 50 MHz only: on 144 / 430 MHz they are disabled, in the page and in the
@@ -1562,7 +1573,7 @@ the meantime. Use the radio's local controls to stop transmission if the CAT con
 
 ### Browser microphone
 
-Authorize TX, select Microphone, and choose Enable microphone. The browser asks for permission on
+Connect TX, select Microphone, and choose Enable microphone. The browser asks for permission on
 that button. The level meter and gain control work in receive, without sending audio to the radio.
 Use USB or LSB. Set SSB MOD SOURCE to USB or AUTO on the FTX-1. AUTO selects USB for CAT PTT.
 On the FTDX10 use SSB MOD SOURCE REAR and REAR SELECT USB. The companion reads these menus and refuses microphone TX until they are
@@ -1789,7 +1800,7 @@ band: the same call on another band, or worked on an earlier day, is shown norma
 board's newest 200 QSOs a few seconds after it loads (even with the FT8 LOG section closed) and marks a QSO
 as soon as **Log QSO** stores it.
 
-After **Authorize TX** a tap on a QSO opens a card under it: correct the call, locator or reports and press
+After **Connect TX** a tap on a QSO opens a card under it: correct the call, locator or reports and press
 **Save**, or press **Delete** and then tap it again within 4 s to delete the QSO. The board rewrites the log
 to a temporary file and swaps it in only when it is complete, so a reset during an edit leaves the old or
 the new log, never a broken one. If the log changed meanwhile (another browser), the edit is refused and
@@ -1819,7 +1830,7 @@ open the port's data endpoints next to the radio's audio and CAT. On the FTDX10,
 in mind the warning above: with PC KEYING on DTR / RTS, unplugging or plugging the radio's USB cable can key the
 radio briefly. Set PC KEYING back to OFF when the keyer is not used.
 
-Every over is a TX session, opened by its first element (TX password, TX enabled) and closed 1 s after its last
+Every over is a TX session, opened by its first element (Connect TX, TX enabled) and closed 1 s after its last
 element, with TX0 and the RX confirmation as for PTT. Every TX stop applies and **first raises the line and empties
 the queue**: heartbeat lost, the TX time limit (per over), the WebSocket closed, SWR above the limit or rising,
 SWR / power readings missing, CAT or USB lost, mode no longer CW. PC KEYING and BK-IN are read every 5 s
@@ -1848,7 +1859,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 [ ] Training  [STOP]  [-] 20 WPM [+]  To [     ]
 ```
 
-- Transmitting needs **Authorize TX** in the TX panel (TX password), as voice and FT8 do. **Training** runs the
+- Transmitting needs **Connect TX** in the TX panel, as voice and FT8 do. **Training** runs the
   keyer, macros and sidetone without transmitting.
 - Paddles: touch (several fingers for a squeeze), the mouse, or **Ctrl left / Ctrl right** on a PC (USB paddle
   adapters send these). Touching a paddle during a macro stops the macro.
@@ -1930,7 +1941,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
-- **AUDIO → Opus (16 kHz, ~1/20 data, MAIN only)** and **Opus stereo (MAIN + SUB)**: the board encodes the
+- **AUDIO → Opus (MAIN only)** (16 kHz, ~1/20 of the data) and **Opus stereo** (MAIN + SUB): the board encodes the
   receive audio with Opus (speech mode, 20 ms packets): 16 kHz, 24 kbit/s for MAIN alone, 32 kbit/s for two
   channels (MAIN left, SUB right), about 3-4 KB/s instead of 64 KB/s of 16 kHz stereo PCM. The stereo encoder
   runs on the second core (away from Wi-Fi and TLS) at the lowest priority, at complexity 0. A minute after boot

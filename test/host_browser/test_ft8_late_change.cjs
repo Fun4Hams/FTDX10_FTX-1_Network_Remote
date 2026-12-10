@@ -33,7 +33,6 @@ const html = require('../page.cjs');
     ft8_reason: 'FT8 transmitting', ft8_clock: 'sntp' }, extra)));
   const settle = () => page.waitForTimeout(150);
   await page.evaluate(() => {
-    document.getElementById('txPass').value = '123456';
     document.getElementById('txConnect').disabled = false;
     document.getElementById('txConnect').click();
   });

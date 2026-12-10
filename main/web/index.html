@@ -87,7 +87,7 @@
       <label class="settings-item"><input type="checkbox" id="qsoLogShown" checked> FT8 LOG table (under the decoders)</label>
     </div>
     <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
-      <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
+      <p class="settings-note">Remote TX, the TX limit and the SWR limit are set from the serial menu; who may transmit is the TX right of each user (Users tab).</p>
     </div>
     <div class="settings-pane" data-pane="cw" role="tabpanel" hidden>
       <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
@@ -167,7 +167,6 @@
         <fieldset><legend>CAT console (CAT LOG panel)</legend>
           <label><input type="checkbox" name="cat_console"> On</label></fieldset>
         <div class="net-save">
-          <label>TX password <input type="password" name="pass" minlength="6" maxlength="64" autocomplete="off"></label>
           <button type="submit" id="netSave">Save</button>
           <button type="button" id="netRestart" hidden>Restart the board now</button>
         </div>
@@ -200,7 +199,7 @@
         </form>
         <output id="usersInfo" class="settings-note" role="status"></output>
         <p class="settings-note">Listener: audio, status and scope. Operator: also CAT control (frequency, mode, filters).
-          Admin: also settings, users, updates and reboot. TX lets an operator or admin transmit (with the TX password).
+          Admin: also settings, users, updates and reboot. TX lets an operator or admin transmit (with remote TX on).
           An API token is shown once: use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
       </div>
     </div>
@@ -507,6 +506,10 @@
                 title="Split up 1 kHz: SUB = MAIN + 1 kHz in the same mode, and transmit on SUB">
           SPLIT +1k
         </button>
+        <button type="button" class="vfo-op-btn" id="btnDisp" hidden aria-pressed="false"
+                title="This page's view (FTX-1): two VFOs or one (VFO-A only). Kept in this browser; split on always shows both. The radio's own display cannot be read or set over CAT">
+          2 VFO
+        </button>
         <div class="vfo-font-select-wrap" title="VFO frequency display font (saved in this browser)">
           <label for="vfoFontSelect" class="vfo-font-label">FONT</label>
           <select id="vfoFontSelect" class="vfo-font-select">
@@ -601,11 +604,11 @@
             <option value="24000">24 kHz</option>
             <option value="48000">48 kHz (full)</option>
           </select>
-          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. Opus: 16 kHz, 24-32 kbit/s, for a slow link; offered only where the browser can decode it (WebCodecs). The FTDX10 (one receiver) also gets one channel instead of two">
+          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. Opus: 16 kHz, 24-32 kbit/s (about 1/20 of the data), MAIN only, for a slow link; Opus stereo: MAIN + SUB, more board CPU; both offered only where the browser can decode it (WebCodecs). The FTDX10 (one receiver) also gets one channel instead of two">
             <option value="pcm">PCM</option>
             <option value="adpcm">Compressed (¼ data)</option>
-            <option value="opus" hidden disabled>Opus (16 kHz, ~1/20 data, MAIN only)</option>
-            <option value="opus2" hidden disabled>Opus stereo (MAIN + SUB, more board CPU)</option>
+            <option value="opus" hidden disabled>Opus (MAIN only)</option>
+            <option value="opus2" hidden disabled>Opus stereo</option>
           </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">
@@ -1081,8 +1084,7 @@
 
   <!-- CAT traffic log (Collapsible): what the device sends to the radio and what the radio answers -->
   <section id="txPanel" hidden aria-label="Transmit">
-    <label>TX password <input id="txPass" type="password" minlength="6" maxlength="64" autocomplete="off"></label>
-    <button id="txConnect" type="button">Authorize TX</button>
+    <button id="txConnect" type="button" title="Opens the TX connection (your account's TX right and remote TX on)">Connect TX</button>
     <label>TX audio
       <select id="txTone">
         <option value="off">PTT only</option>
@@ -1126,7 +1128,7 @@
       <output id="txMicSource" role="status"></output>
     </span>
     <div class="tx-action-row">
-      <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
+      <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Connect TX; the radio keeps it">Power
         <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
         <output id="txPowerVal">-- W</output></label>
       <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>

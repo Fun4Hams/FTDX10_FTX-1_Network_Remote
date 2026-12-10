@@ -562,6 +562,38 @@ btnSplitUp.addEventListener('click', () => {
   sendCatCommand({ action: 'split_on' });
 });
 
+// 1 VFO / 2 VFO: this page's view on a two-receiver radio (FTX-1), kept in this browser (owner, 2026-12-10). The
+// radio's own display (DISP key) cannot be read or set over CAT, so this changes the page only. 1 VFO shows VFO-A
+// alone, laid out as for the FTDX10 (one receiver); split on (the radio transmits on SUB) always shows both VFOs.
+// Hidden on a one-receiver radio (FTDX10), whose page already shows one receiver.
+const btnDisp = document.getElementById('btnDisp');
+const DISP_ONE_KEY = 'ftx1.oneVfo';
+let dispOneVfo = false;
+try { dispOneVfo = localStorage.getItem(DISP_ONE_KEY) === '1'; } catch (e) {}
+let dispLast = null;   // the last /cat state, to apply a click at once
+// Called by applyRigProfile (tx.js) with each /cat answer, before the layout: true = show one VFO
+function dispApply(d) {
+  dispLast = d;
+  const twoRx = d.dual_rx === true;
+  const split = d.tx_vfo === 'sub';
+  btnDisp.hidden = !twoRx;
+  const one = twoRx && dispOneVfo && !split;
+  btnDisp.textContent = one ? '1 VFO' : '2 VFO';
+  btnDisp.setAttribute('aria-pressed', one ? 'true' : 'false');
+  const forced = twoRx && dispOneVfo && split;
+  btnDisp.classList.toggle('disp-forced', forced);
+  btnDisp.title = forced ? 'Split is on: both VFOs stay shown until it is off, then this page shows VFO-A alone'
+    : 'This page\'s view: two VFOs or one (VFO-A only). Kept in this browser; split on always shows both. ' +
+      'The radio\'s own display cannot be read or set over CAT';
+  document.body.classList.toggle('one-vfo', one);
+  return one;
+}
+btnDisp.addEventListener('click', () => {
+  dispOneVfo = !dispOneVfo;
+  try { localStorage.setItem(DISP_ONE_KEY, dispOneVfo ? '1' : '0'); } catch (e) {}
+  if (dispLast) applyRigProfile(dispLast);   // at once, not at the next /cat poll
+});
+
 // VFO Display Font Persistence & Selector
 const vfoFontSelect = document.getElementById('vfoFontSelect');
 const vfdBezelMain = document.getElementById('vfdBezelMain');

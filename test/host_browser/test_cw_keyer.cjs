@@ -147,11 +147,10 @@ function parseFrame(buf) {
   await page.dispatchEvent('#cwkDit', 'pointerup', { pointerId: 1, button: 0 });
   await page.waitForTimeout(200);
   assert.equal(frames.length, 0);
-  assert.match(await page.textContent('#cwkInfo'), /Authorize TX/);
+  assert.match(await page.textContent('#cwkInfo'), /Connect TX/);
 
-  // Authorize TX
+  // Connect TX (no TX password since 2026-12-10)
   await page.evaluate(() => {
-    document.getElementById('txPass').value = '123456';
     document.getElementById('txConnect').disabled = false;
     document.getElementById('txConnect').click();
   });

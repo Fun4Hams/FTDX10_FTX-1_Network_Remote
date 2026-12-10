@@ -106,7 +106,7 @@ function qsoLogRender(d) {
   }
 }
 
-// ---- Edit / delete (only after Authorize TX): a tap on a QSO opens a card under it with its call, locator and
+// ---- Edit / delete (only after Connect TX): a tap on a QSO opens a card under it with its call, locator and
 // reports; Delete needs a second tap within 4 s. The board finds the record by its offset and checksum, so a
 // log that changed meanwhile is refused (409) and reloaded. While the radio transmits the board answers 503
 // (no flash writes then); the page tries again after the frame.

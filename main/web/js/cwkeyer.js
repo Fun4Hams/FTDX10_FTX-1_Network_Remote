@@ -342,7 +342,7 @@ function cwkEmit(elems) {
   if (!elems.length) return;
   if (!cwkKeyer.straight) cwkSidetone(elems);
   if (cwkTraining.checked) return;
-  if (!cwkCanSend()) { cwkInfo.textContent = 'Authorize TX (TX panel) to transmit, or tick Training'; return; }
+  if (!cwkCanSend()) { cwkInfo.textContent = 'Connect TX (TX panel) to transmit, or tick Training'; return; }
   const { first, elems: wire } = cwkBursts.take(elems, false);
   cwkSendFrame(first ? CWK_FLAG_FIRST : 0, wire);
 }
@@ -392,7 +392,7 @@ function cwkSendText(text) {
   if (cwkMacro) cwkStop('');
   const elems = CwKeyerCore.textElements(cwkExpand(text), cwkCfg.wpm);
   if (!elems.length) return;
-  if (!cwkTraining.checked && !cwkCanSend()) { cwkInfo.textContent = 'Authorize TX (TX panel) to transmit, or tick Training'; return; }
+  if (!cwkTraining.checked && !cwkCanSend()) { cwkInfo.textContent = 'Connect TX (TX panel) to transmit, or tick Training'; return; }
   const t0 = performance.now() + 50;
   cwkMacro = { elems: elems.map((e) => ({ start: t0 + e.start, down: e.down })), sent: 0, first: true };
   cwkInfo.textContent = `Sending: ${cwkExpand(text).toUpperCase()}`;

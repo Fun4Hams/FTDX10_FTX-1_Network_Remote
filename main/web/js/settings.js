@@ -322,10 +322,9 @@ settingsDlg.addEventListener('close', () => {
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
 settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
 
-// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to admins (GET /netcfg) and
-// changed with the TX password, checked on the board (POST /netcfg), also while remote TX is off (since 2026-12-06:
-// before, the boxes waited for Authorize TX, which a board with remote TX off never allows). Saved on the board and
-// used from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
+// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to and changed by admins
+// (GET / POST /netcfg, the role checked on the board; the TX password that guarded it is gone since 2026-12-10), also
+// while remote TX is off. Saved on the board and used from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
 // serial menu.
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
@@ -335,16 +334,12 @@ const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_
 const NET_PORTS = ['rigctl_port', 'yaesu_port', 'tci_port', 'log_udp_port', 'acc_web_port'];
 const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'tci_allow', 'log_udp_ip'];
 
-let netLoaded = false, netPassSet = false;
+let netLoaded = false;
 
 function netEditable() {
-  const can = netLoaded && netPassSet;
+  const can = netLoaded;
   [...netForm.elements].forEach((el) => { if (el.id !== 'netRestart') el.disabled = !can; });
-  if (netLoaded && !netPassSet) {
-    netInfo.textContent = 'No TX password is set on the board: set one in the serial menu first (it protects these settings)';
-  } else if (can && !netInfo.textContent) {
-    netInfo.textContent = 'Change, enter the TX password, Save (remote TX may stay off)';
-  }
+  if (can && !netInfo.textContent) netInfo.textContent = 'Change, then Save (remote TX may stay off)';
   return can;
 }
 
@@ -355,7 +350,6 @@ async function netLoad() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     netLoaded = true;
-    netPassSet = (d.serial_only || {}).tx_pass_set !== false;   // an older board does not say: let it decide
     NET_BOOLS.forEach((k) => { netForm.elements[k].checked = !!d[k]; });
     NET_PORTS.forEach((k) => { netForm.elements[k].value = d[k]; });
     NET_TEXTS.forEach((k) => { netForm.elements[k].value = d[k] || ''; });
@@ -375,8 +369,7 @@ async function netLoad() {
 netForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!netEditable() || !netForm.reportValidity()) return;
-  const body = { pass: netForm.elements.pass.value };
-  if (!body.pass) { netInfo.textContent = 'Enter the TX password'; return; }
+  const body = {};
   NET_BOOLS.forEach((k) => { body[k] = netForm.elements[k].checked; });
   NET_PORTS.forEach((k) => { body[k] = netForm.elements[k].valueAsNumber; });
   NET_TEXTS.forEach((k) => { body[k] = netForm.elements[k].value.trim(); });
@@ -390,7 +383,6 @@ netForm.addEventListener('submit', async (e) => {
       await new Promise((done) => setTimeout(done, 3000));
     }
     if (!res.ok) { netInfo.textContent = (await res.text()).trim() || 'HTTP ' + res.status; return; }
-    netForm.elements.pass.value = '';
     netInfo.textContent = 'Saved on the board. Restart the board to apply.';
     netRestart.hidden = false;
   } catch (err) {

@@ -83,7 +83,6 @@ esp_err_t app_config_load(app_config_t *cfg)
         if (tx_seconds >= TX_MIN_SECONDS && tx_seconds <= TX_MAX_SECONDS) {
             cfg->tx_max_seconds = tx_seconds;
         }
-        read_nvs_str_or_default(handle, "tx_pass", cfg->tx_pass, sizeof(cfg->tx_pass), "");
         uint8_t rigctl_enabled = 0;
         nvs_get_u8(handle, "rigctl_enable", &rigctl_enabled);
         cfg->rigctl_enabled = rigctl_enabled != 0;
@@ -218,7 +217,6 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_str(handle, NVS_KEY_WEB_PASS, cfg->web_pass);
     if (err == ESP_OK) err = nvs_set_str(handle, NVS_KEY_HOSTNAME, cfg->hostname);
     if (err == ESP_OK) err = nvs_set_u8(handle, "tx_enabled", cfg->tx_enabled);
-    if (err == ESP_OK) err = nvs_set_str(handle, "tx_pass", cfg->tx_pass);
     if (err == ESP_OK) err = nvs_set_u16(handle, "tx_max_seconds", cfg->tx_max_seconds);
     if (err == ESP_OK) err = nvs_set_u8(handle, "swr_max", cfg->swr_max);
     if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_enable", cfg->rigctl_enabled);
@@ -282,8 +280,21 @@ esp_err_t app_config_erase(void)
     return err;
 }
 
+/* The TX password of older firmware (owner's request, 2026-12-10: the user accounts' TX right replaces it) */
+static void erase_old_tx_pass(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return;
+    if (nvs_erase_key(handle, "tx_pass") == ESP_OK) {
+        nvs_commit(handle);
+        ESP_LOGI(TAG, "Old TX password erased (TX is allowed by the user accounts' TX right)");
+    }
+    nvs_close(handle);
+}
+
 esp_err_t app_config_init(void)
 {
+    erase_old_tx_pass();
     esp_err_t err = app_config_load(&s_active_config);
     if (err == ESP_OK) {
         s_initialized = true;
@@ -355,7 +366,8 @@ bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_servic
 
 bool app_config_tx_enabled(void)
 {
-    return s_active_config.tx_enabled && strlen(s_active_config.tx_pass) >= APP_CONFIG_MIN_TX_SECRET_LEN;
+    // Since 2026-12-10 (owner's request) the TX password is gone: who may transmit is the user account's TX right
+    return s_active_config.tx_enabled;
 }
 
 bool app_config_is_valid(const app_config_t *cfg)

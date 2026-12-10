@@ -32,7 +32,7 @@ typedef struct {
     uint32_t gen;             // raised on every change: sessions opened before it end
     char name[USER_NAME_MAX + 1];
     uint8_t role;             // user_role_t
-    uint8_t tx;               // may transmit (PTT, TX audio, FT8, TUNE), still behind the TX password
+    uint8_t tx;               // may transmit (PTT, TX audio, FT8, TUNE, CW) with remote TX on (no TX password since 2026-12-10)
     uint8_t has_token;
     uint8_t reserved;
     uint32_t iterations;
