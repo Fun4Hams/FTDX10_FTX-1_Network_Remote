@@ -519,6 +519,10 @@
     color: #38bdf8;
   }
   .vfo-op-btn:disabled { opacity: .45; cursor: default; }
+  .vfo-op-btn[hidden] { display: none; }
+  body.one-vfo .vfo-box.sub-box { display: none; }
+  body.one-vfo .vfo-display-grid { grid-template-columns: 1fr; }
+  .vfo-op-btn.disp-forced { border-color: #fbbf24; }
   /* No double-tap zoom on the VFO buttons (SWAP, A -> B, A <- B act on a double tap) */
   .vfo-op-btn { touch-action: manipulation; }
   /* First click of a double click: waiting for the second */

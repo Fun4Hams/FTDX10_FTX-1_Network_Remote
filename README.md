@@ -561,6 +561,16 @@ lights up whenever the radio transmits on SUB, also when split was set on the ra
 **SPLIT +1k** copies MAIN to SUB, puts SUB 1 kHz up and turns split on. Neither button keys the
 radio, and the change is refused while the radio transmits.
 
+### 1 VFO / 2 VFO (FTX-1)
+
+The **2 VFO / 1 VFO** button (beside SPLIT, FTX-1 only) changes this page's view, as the owner asked on 2026-12-10:
+**1 VFO** shows VFO-A alone, laid out as for the FTDX10 (one receiver: VFO-B's frequency display and the SUB
+receiver's controls, scope, S meter and decoder are hidden), **2 VFO** shows both. The choice is kept in this
+browser. With split on (the radio transmits on SUB) the page always shows both VFOs, and the button is outlined
+amber; when split goes off, the 1 VFO view returns. The radio's own display (its DISP key) cannot be read or set
+over CAT (the FTX-1 CAT manual has no command for it), so the button changes the page only and sends nothing to the
+radio. The FTDX10 page shows one receiver anyway: the button is hidden there.
+
 ### Yaesu CAT on the COM port (serial menu `o`)
 
 The board's **COM** socket (the USB-serial one, where the serial menu runs) can answer **Yaesu CAT** like the radio,

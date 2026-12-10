@@ -1358,6 +1358,8 @@ tunerButton.addEventListener('click', async () => {
   }
 });
 function applyRigProfile(d) {
+  // 1 VFO view (controls.js): the page shows one receiver, as for the FTDX10
+  if (dispApply(d)) d = Object.assign({}, d, { dual_rx: false });
   lastCatState = d;
   voiceSource = d.connected ? d.tx_voice_source : 0;
   txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
