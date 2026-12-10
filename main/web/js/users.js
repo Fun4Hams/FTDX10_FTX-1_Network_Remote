@@ -56,7 +56,7 @@ function usersRow(u) {
   const tx = document.createElement('input');
   tx.type = 'checkbox';
   tx.checked = u.tx;
-  tx.title = 'May transmit (operator or admin, with the TX password)';
+  tx.title = 'May transmit (operator or admin, with remote TX on)';
   tx.addEventListener('change', () => usersAct({ op: 'edit', id: u.id, tx: tx.checked }));
   tr.append(usersCell(tx));
   const tokenCell = usersCell(u.token ? 'set' : '—');

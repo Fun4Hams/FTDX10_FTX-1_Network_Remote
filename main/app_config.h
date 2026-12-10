@@ -34,7 +34,6 @@ extern "C" {
 #define APP_CONFIG_MIN_SECRET_LEN   12
 /** Shortest accepted web password (owner's choice: LAN / VPN only, 5 failures lock the client out for 60 s) */
 #define APP_CONFIG_MIN_WEB_SECRET_LEN 6
-#define APP_CONFIG_MIN_TX_SECRET_LEN 6
 #define RIGCTL_DEFAULT_PORT 4532
 #define YAESU_CAT_DEFAULT_PORT 4533
 #define COM_CAT_DEFAULT_BAUD 38400  /* the COM port as a Yaesu CAT port (serial menu o) */
@@ -88,7 +87,6 @@ typedef struct {
     uint16_t log_udp_port;
     unsigned tx_max_seconds;
     unsigned swr_max; // tenths of the SWR ratio
-    char tx_pass[APP_CONFIG_PASS_MAX_LEN + 1];
     char hostname[APP_CONFIG_HOSTNAME_MAX_LEN + 1];   /* DHCP / mDNS host name, without ".local" */
 } app_config_t;
 
@@ -117,7 +115,7 @@ esp_err_t app_config_erase(void);
  */
 void app_config_get(app_config_t *cfg);
 
-/** Remote PTT requires the serial-menu setting and a configured TX secret. */
+/** Remote TX (serial menu t); a web user also needs the TX right of the account */
 bool app_config_tx_enabled(void);
 bool app_config_rigctl_enabled(void);
 bool app_config_yaesu_enabled(void);

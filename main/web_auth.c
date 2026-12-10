@@ -36,7 +36,6 @@
 
 #define LOGIN_LOCK_AFTER    5
 #define LOGIN_LOCK_US       (30LL * 1000000LL)        // 5 failed logins, then 30 s
-#define TX_LOCK_US          (60LL * 1000000LL)        // the TX password, as before
 #define FAIL_MEMORY_US      (10LL * 60LL * 1000000LL) // forget a client that stayed quiet this long
 #define BASIC_CACHE_US      (5LL * 60LL * 1000000LL)  // a checked Basic header is trusted this long
 
@@ -72,7 +71,6 @@ typedef struct {
 typedef struct {
     auth_sessions_t sessions;
     auth_lock_t login_lock;
-    auth_lock_t tx_lock;
     basic_cache_t basic[2];
     char set_cookie[96];          // the Set-Cookie value, kept until the response is sent
 } auth_state_t;
@@ -93,7 +91,6 @@ static bool state_ready(void)
     s_auth = heap_caps_calloc(1, sizeof(*s_auth), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_auth) return false;
     auth_lock_init(&s_auth->login_lock, LOGIN_LOCK_AFTER, LOGIN_LOCK_US, FAIL_MEMORY_US);
-    auth_lock_init(&s_auth->tx_lock, LOGIN_LOCK_AFTER, TX_LOCK_US, FAIL_MEMORY_US);
     return true;
 }
 
@@ -502,49 +499,6 @@ bool web_auth_user_may_tx(uint32_t id, uint32_t gen)
 {
     user_info_t u;
     return user_store_get(id, &u) && u.gen == gen && user_info_may_tx(&u);
-}
-
-static bool tx_pass_check(httpd_req_t *req, const char *pass, bool need_tx)
-{
-    if (!state_ready()) return false;
-    uint8_t key[16];
-    char label[40];
-    peer_key(req, key, label, sizeof(label));
-    const int64_t now = esp_timer_get_time();
-    if (auth_lock_remaining_s(&s_auth->tx_lock, key, now) > 0 || (need_tx && !app_config_tx_enabled())) {
-        return false;
-    }
-
-    app_config_t cfg;
-    app_config_get(&cfg);
-    if (strlen(cfg.tx_pass) < APP_CONFIG_MIN_TX_SECRET_LEN) {   // none set (as app_config_tx_enabled): nothing matches
-        pw_hash_wipe(&cfg, sizeof(cfg));
-        return false;
-    }
-    unsigned char given[sizeof(cfg.tx_pass)] = {0};
-    unsigned char expected[sizeof(cfg.tx_pass)] = {0};
-    strlcpy((char *)given, pass, sizeof(given));
-    strlcpy((char *)expected, cfg.tx_pass, sizeof(expected));
-    const bool ok = mbedtls_ct_memcmp(given, expected, sizeof(given)) == 0;
-    pw_hash_wipe(given, sizeof(given));
-    pw_hash_wipe(expected, sizeof(expected));
-    pw_hash_wipe(&cfg, sizeof(cfg));
-    if (ok) {
-        auth_lock_ok(&s_auth->tx_lock, key, now);
-    } else {
-        auth_lock_fail(&s_auth->tx_lock, key, now);
-    }
-    return ok;
-}
-
-bool web_auth_tx_check(httpd_req_t *req, const char *pass)
-{
-    return tx_pass_check(req, pass, true);
-}
-
-bool web_auth_tx_pass_check(httpd_req_t *req, const char *pass)
-{
-    return tx_pass_check(req, pass, false);
 }
 
 int web_auth_session_count(void)

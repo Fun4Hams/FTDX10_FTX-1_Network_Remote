@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: editing and deleting QSOs in the FT8 LOG panel. Only after Authorize TX; a tap on a QSO
+// Browser regression test: editing and deleting QSOs in the FT8 LOG panel. Only after Connect TX; a tap on a QSO
 // opens the edit card, Save posts the POST /log JSON to /log/edit?o=&c=, Delete needs a second tap, a 503 is
 // retried, a 409 reloads the list. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');

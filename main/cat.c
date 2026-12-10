@@ -3300,7 +3300,7 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
 {
     // A line typed in the page's CAT LOG console: one or more complete commands. Each must pass the same
     // allow-list as everything else, and transmit (TX1 / TX2) is always refused here: keying stays with the
-    // TX panel (TX password, time limit, heartbeat). If any command is refused, nothing of the line is sent.
+    // TX panel (the user's TX right, time limit, heartbeat). If any command is refused, nothing of the line is sent.
     const size_t len = line ? strlen(line) : 0;
     if (len == 0 || len > CAT_CONSOLE_MAX_BYTES) {
         snprintf(why, why_size, "1 to %u characters", (unsigned)CAT_CONSOLE_MAX_BYTES);

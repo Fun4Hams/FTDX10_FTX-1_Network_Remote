@@ -2,7 +2,7 @@
 // ---- Login and roles: who is logged in (GET /me), what the page shows for that role, logout. The board checks
 // every request; this only hides what the user cannot use. A 401 from the board (session ended) goes to the login
 // page. Roles: listener (audio, status), operator (and CAT control), admin (and settings, users, OTA). TX needs the
-// user's TX flag (and the TX password, as before).
+// user's TX flag and remote TX on (no TX password since 2026-12-10).
 let authMe = null;              // {id, name, role, tx, may_tx, token} or null (unknown: older board, no accounts)
 const AUTH_ROLES = { listener: 1, operator: 2, admin: 3 };
 

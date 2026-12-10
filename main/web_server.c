@@ -2051,14 +2051,13 @@ static bool parse_token(const char **p, char *out, size_t out_size)
 }
 
 typedef struct {
-    uint32_t owner;      // 0 until the TX password is given (tx_auth)
+    uint32_t owner;      // 0 until the page asks for TX (tx_auth: the user's TX right, remote TX on)
     uint32_t user_id;    // the logged-in user who opened the socket (handshake)
     uint32_t user_gen;
 } tx_ws_session_t;
 
 typedef struct {
     char type[12];
-    char pass[APP_CONFIG_PASS_MAX_LEN + 1];
     char message[FT8_TX_TEXT_SIZE];
     int64_t offset;
     unsigned hz, rtt, watts;
@@ -2067,39 +2066,13 @@ typedef struct {
     int dbfs;
 } tx_ws_message_t;
 
-static bool parse_tx_password(const char **p, char out[APP_CONFIG_PASS_MAX_LEN + 1])
-{
-    if (**p != '"') {
-        return false;
-    }
-    ++*p;
-    size_t n = 0;
-    while (**p != '"') {
-        unsigned char c = (unsigned char)**p;
-        if (c < 0x20 || c > 0x7e || n == APP_CONFIG_PASS_MAX_LEN) {
-            return false;
-        }
-        ++*p;
-        if (c == '\\') {
-            c = (unsigned char)**p;
-            if (c != '\\' && c != '"') {
-                return false;
-            }
-            ++*p;
-        }
-        out[n++] = (char)c;
-    }
-    ++*p;
-    return true;
-}
-
 static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
 {
     skip_ws(&p);
     if (*p++ != '{') {
         return false;
     }
-    enum { TYPE = 1, PASS = 2, ON = 4, TONE = 8, DBFS = 16,
+    enum { TYPE = 1, ON = 4, TONE = 8, DBFS = 16,
            MESSAGE = 32, HZ = 64, ODD = 128, OFFSET = 256, RTT = 512, WATTS = 1024 };
     msg->dbfs = TX_TONE_DEFAULT_DBFS;
     unsigned fields = 0;
@@ -2118,11 +2091,6 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         if (strcmp(key, "t") == 0) {
             field = TYPE;
             if (!parse_string(&p, msg->type, sizeof(msg->type))) {
-                return false;
-            }
-        } else if (strcmp(key, "pass") == 0) {
-            field = PASS;
-            if (!parse_tx_password(&p, msg->pass)) {
                 return false;
             }
         } else if (strcmp(key, "on") == 0) {
@@ -2202,7 +2170,7 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         }
     }
     skip_ws(&p);
-    return *p == '\0' && ((fields == (TYPE | PASS) && strcmp(msg->type, "tx_auth") == 0) ||
+    return *p == '\0' && ((fields == TYPE && strcmp(msg->type, "tx_auth") == 0) ||
                           ((fields & ~(TONE | DBFS)) == (TYPE | ON) &&
                            (!(fields & (TONE | DBFS)) || (msg->on && (fields & TONE))) && strcmp(msg->type, "ptt") == 0) ||
                           ((fields & ~DBFS) == (TYPE | MESSAGE | HZ | ODD) && strcmp(msg->type, "ft8_arm") == 0) ||
@@ -2281,7 +2249,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     static uint32_t next_owner;
     tx_ws_session_t *const user = req->free_ctx == free_tx_session ? req->sess_ctx : NULL;
     if (!user) return ESP_FAIL;   // no handshake of ours
-    // session: TX authorized (the TX password given) on this socket
+    // session: TX authorized on this socket (tx_auth)
     tx_ws_session_t *session = user->owner ? user : NULL;
     httpd_ws_frame_t frame = {0};
     uint8_t input[TX_VOICE_PACKET_BYTES];
@@ -2324,10 +2292,11 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         if (session) {
             return ESP_FAIL;  // authenticate once per connection
         }
+        // No TX password since 2026-12-10 (owner's request): the account's TX right and remote TX decide
         if (!web_auth_user_may_tx(user->user_id, user->user_gen)) {
             error = "This user may not transmit";
-        } else if (!web_auth_tx_check(req, msg.pass)) {
-            error = "TX authorization refused";
+        } else if (!app_config_tx_enabled()) {
+            error = "Remote TX is disabled";
         } else {
             session = user;
             if (++next_owner == 0) {
@@ -3113,7 +3082,8 @@ static esp_err_t netcfg_get_handler(httpd_req_t *req)
     return err;
 }
 
-/* POST /netcfg: change them (the owner's decision, 2026-12-04). Needs the web login and the TX password; saved
+/* POST /netcfg: change them (the owner's decision, 2026-12-04). Needs an admin login (the TX password that guarded
+ * it before is gone since 2026-12-10); saved
  * to NVS and applied at the next restart. Not while transmitting (a flash write would cut the USB audio). */
 static esp_err_t netcfg_post_handler(httpd_req_t *req)
 {
@@ -3125,7 +3095,7 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
     }
     char *body = heap_caps_malloc(NET_CFG_JSON_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     app_config_t *cfg = heap_caps_malloc(sizeof(*cfg), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    char pass[APP_CONFIG_PASS_MAX_LEN + 1], why[96];
+    char why[96];
     esp_err_t result;
     if (!body || !cfg) {
         result = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
@@ -3134,16 +3104,8 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
         result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
     } else {
         app_config_get(cfg);
-        if (!net_cfg_apply_json(body, cfg, pass, sizeof(pass), why, sizeof(why))) {
+        if (!net_cfg_apply_json(body, cfg, why, sizeof(why))) {
             result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
-        } else if (strlen(cfg->tx_pass) < APP_CONFIG_MIN_TX_SECRET_LEN) {
-            httpd_resp_set_status(req, "403 Forbidden");
-            result = httpd_resp_sendstr(req, "No TX password is set on the board: set one in the serial menu first");
-        } else if (!web_auth_tx_pass_check(req, pass)) {
-            // The TX password guards these settings; remote TX itself may stay off (it was needed before 2026-12-06,
-            // so a board with remote TX off could not change them at all)
-            httpd_resp_set_status(req, "403 Forbidden");
-            result = httpd_resp_sendstr(req, "Wrong TX password (or too many tries: wait a minute)");
         } else if (flash_write_would_disturb_tx()) {
             result = send_tx_busy(req);
         } else if (app_config_save(cfg) != ESP_OK) {
@@ -3154,7 +3116,6 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
             result = send_json(req, ok, (int)strlen(ok), sizeof(ok));
         }
     }
-    mbedtls_platform_zeroize(pass, sizeof(pass));
     if (cfg) mbedtls_platform_zeroize(cfg, sizeof(*cfg));
     if (body) mbedtls_platform_zeroize(body, NET_CFG_JSON_BYTES);
     free(cfg);

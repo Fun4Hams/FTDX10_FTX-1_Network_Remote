@@ -6,7 +6,6 @@ let rigProfileKey = '';
 let txTuneEnabled = false;
 let tuneUnsupported = false;
 const txPanel = document.getElementById('txPanel');
-const txPass = document.getElementById('txPass');
 const txConnect = document.getElementById('txConnect');
 const ptt = document.getElementById('txPtt');
 const tuneButton = document.getElementById('txTune');
@@ -912,19 +911,17 @@ async function pressPtt() {
 }
 
 txConnect.addEventListener('click', () => {
-  if (txSocket || txPass.value.length < txPass.minLength) return;
+  if (txSocket) return;
   const url = new URL('/ws?csrf=ftx1', location.href);
   url.protocol = 'wss:';
   const socket = new WebSocket(url);
   txSocket = socket;
   txConnect.disabled = true;
   txInfo.textContent = 'Connecting…';
-  let pass = txPass.value;
-  txPass.value = '';
+  // No TX password since 2026-12-10: the board checks the account's TX right and remote TX
   socket.addEventListener('open', () => {
     txInfo.textContent = 'Authorizing TX…';
-    sendTx({t: 'tx_auth', pass});
-    pass = '';
+    sendTx({t: 'tx_auth'});
   });
   socket.addEventListener('message', event => {
     const state = JSON.parse(event.data);
@@ -1015,7 +1012,6 @@ txConnect.addEventListener('click', () => {
     clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;
-    pass = '';
     txAuthenticated = txKeyed = txStopping = txOwnsKey = false;
     ft8Armed = ft8Pending = false;
     ft8Probe = ft8ProbeRound = null;

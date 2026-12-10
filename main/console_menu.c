@@ -374,8 +374,6 @@ static void print_config_summary(const app_config_t *cfg)
 {
     char masked_wifi_pass[64];
     char masked_ota_pass[64];
-    char masked_tx_pass[64];
-    mask_string(cfg->tx_pass, masked_tx_pass, sizeof(masked_tx_pass));
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     char udp_port[8] = "", acc_web[48] = "off", com_port[80] = "this menu and the log";
@@ -402,8 +400,7 @@ static void print_config_summary(const app_config_t *cfg)
         " 3) OTA User ID      : %s\r\n"
         " 4) OTA Password     : %s\r\n"
         " 9) Users            : %s\r\n"
-        " t) TX enabled       : %s\r\n"
-        " p) TX password      : %s\r\n"
+        " t) TX enabled       : %s (users with the TX right)\r\n"
         " m) TX limit         : %u s\r\n"
         " s) SWR limit        : %u.%u:1\r\n"
         " n) NET rigctl       : %s, TCP %u%s, clients (i): %s\r\n"
@@ -425,7 +422,7 @@ static void print_config_summary(const app_config_t *cfg)
         masked_ota_pass,
         users,
         cfg->tx_enabled ? "yes" : "no",
-        cfg->tx_pass[0] ? masked_tx_pass : "(not set)", cfg->tx_max_seconds,
+        cfg->tx_max_seconds,
         cfg->swr_max / 10, cfg->swr_max % 10,
         cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port, cfg->rigctl_ro ? ", read-only (e)" : "",
         cfg->rigctl_allow[0] ? cfg->rigctl_allow : "any", cfg->rigctl_debug ? "on" : "off",
@@ -478,7 +475,6 @@ void console_menu_run(void)
             "  9: Users: list them; create the admin when there is none (saved at once)\r\n"
             "  0: Reset an admin's password (recovery; saved at once)\r\n"
             "  t: Toggle remote TX\r\n"
-            "  p: Set TX password (6+ chars)\r\n"
             "  m: Set TX time limit (10–600 seconds)\r\n"
             "  s: Set SWR limit (1.5–3.0)\r\n"
             "  n: Toggle NET rigctl (trusted LAN/VPN only)\r\n"
@@ -572,11 +568,6 @@ void console_menu_run(void)
                 break;
             case 't':
                 cfg.tx_enabled = !cfg.tx_enabled;
-                break;
-            case 'p':
-                prompt_secret("Set TX password, 6+ chars (CLEAR to disable, Enter to keep): ",
-                              cfg.tx_pass, sizeof(cfg.tx_pass), APP_CONFIG_MIN_TX_SECRET_LEN, "-> TX password cleared\r\n",
-                              "-> TX password updated\r\n");
                 break;
             case 'm': {
                 char value[12] = {0};

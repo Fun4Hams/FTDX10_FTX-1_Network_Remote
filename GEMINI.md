@@ -9,14 +9,16 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 
 1. **Transmit.** Nothing reachable from the network CAT servers (rigctld, Yaesu CAT) may key the
    radio. Do not add `TX1`/`TX2`, PTT or any transmit path to them. Transmit is only allowed from
-   the authenticated web TX panel, behind the TX password, the time limit and the heartbeat.
+   the authenticated web TX panel, for a logged-in user with the TX right, behind the time limit and the heartbeat.
+   Owner's request (2026-12-10): the separate TX password ("Authorize TX", serial menu `p`) is removed; the user
+   account's TX right (with remote TX on, serial menu `t`) replaces it. Do not add a transmit path that skips it.
    Exception: AC tuner start is allowed only from the authenticated web page with TX enabled; approved by the owner (2026-11-29).
    Exception (owner's decision, 2026-12-03): the Yaesu CAT server's "full access" (serial menu `f`, off by default)
    passes every command to the radio, TX included. The board then still sends TX0 after the TX time limit and when
    the client that keyed the radio disconnects. Keep it opt-in and off by default. It covers the COM port too when that
    port answers Yaesu CAT (serial menu `o`, owner 2026-12-04).
    Exception (owner, 2026-12-06): CW keying from the web page's CW keyer panel (paddles and macros) through the
-   DTR / RTS line of the radio's Standard COM Port (`main/cw_key.c`), only behind the TX password, the heartbeat,
+   DTR / RTS line of the radio's Standard COM Port (`main/cw_key.c`), only for a user with the TX right, behind the heartbeat,
    the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
    Exception (owner's decision, 2026-12-06): the TCI server may transmit (TRX, TUNE, DRIVE, TX audio) only with its
    "TCI transmit" switch (serial menu `x` → `TX`, off by default, never with TCI read-only) and remote TX on. It keys
@@ -35,8 +37,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Do not open anything to the Internet or add new listening ports without being asked.
    Exception (owner's decision, 2026-12-04): the page's Settings → Network tab (POST /netcfg) may change NET rigctl,
    Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
-   with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
-   the host name and Yaesu CAT full access stay serial-menu only.
+   for an admin (checked on the board; the TX password that guarded it is gone since 2026-12-10); applied at the
+   next restart. Wi-Fi, passwords, TX, the TX / SWR limits, the host name and Yaesu CAT full access stay serial-menu
+   only.
    Exception (owner's decision, 2026-12-07): when no saved Wi-Fi network is reachable, the board may open its own
    WPA2 access point (`YaesuBridge-XXXX`, password from the serial menu, never open) serving the normal page; it closes
    when a saved network connects, not while transmitting. Wi-Fi setup stays serial-menu only (no captive portal / DNS).
@@ -90,5 +93,5 @@ tests on the radio. Merge only after the owner confirms.
   downloadable from the page; (b) logged QSO sent to Log4OM over UDP, as WSJT-X does;
   (c) automatic FT8 QSO (Auto seq, as WSJT-X): the operator starts it with Enable TX or a click on a CQ,
   the page arms each next message (owner's decision, 2026-12-01), a QSO message at most 5 times without
-  an answer; FT8 runs without the page focused, behind the TX password, heartbeat and TX safety stops.
+  an answer; FT8 runs without the page focused, behind the user's TX right, heartbeat and TX safety stops.
 - The owner (YO9VA) writes in Romanian: answer in Romanian.

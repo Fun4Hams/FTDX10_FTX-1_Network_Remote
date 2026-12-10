@@ -79,11 +79,12 @@ static bool web_auth_ws_check(httpd_req_t *req, web_user_t *who)
 static bool web_auth_user_may_tx(uint32_t id, uint32_t gen) { return id == 7 && gen == 3 && user_may_tx; }
 static unsigned nodelay_calls;
 static void tcp_nodelay(httpd_req_t *req) { assert(req != NULL); ++nodelay_calls; }
-static bool web_auth_tx_check(httpd_req_t *req, const char *pass)
+// Remote TX (serial menu t): with the account's TX right, all that tx_auth checks (no TX password since 2026-12-10)
+static bool remote_tx = true;
+bool app_config_tx_enabled(void)
 {
-    (void)req;
     auth_checks++;
-    return strcmp(pass, "good-password") == 0;
+    return remote_tx;
 }
 
 bool tx_acquire(uint32_t owner)
@@ -179,7 +180,7 @@ int main(void)
     // A socket without our handshake (another context, e.g. note_session()'s marker) is refused.
     char http_marker = 1;
     httpd_req_t req = {.sess_ctx = &http_marker, .free_ctx = http_marker_closed};
-    message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    message = "{\"t\":\"tx_auth\"}";
     assert(tx_ws_handler(&req) == ESP_FAIL && auth_checks == 0);
     // The handshake of a user who is not logged in (or may not transmit) is refused.
     ws_allowed = false;
@@ -195,18 +196,27 @@ int main(void)
     assert(tx_ws_handler(&req) == ESP_FAIL && voice_owner == 0);
     sending_binary = false;
 
-    // The account lost its TX flag: the TX password is not even checked
+    // The account lost its TX flag: refused before remote TX is even looked at
     user_may_tx = false;
-    message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    message = "{\"t\":\"tx_auth\"}";
     assert(tx_ws_handler(&req) == ESP_OK);
     assert(auth_checks == 0 && strstr(reply, "\"auth\":false") && strstr(reply, "may not transmit"));
     user_may_tx = true;
 
-    message = "{\"t\":\"tx_auth\",\"pass\":\"wrong-password\"}";
+    // Remote TX switched off in the serial menu: refused
+    remote_tx = false;
     assert(tx_ws_handler(&req) == ESP_OK);
-    assert(auth_checks == 1 && strstr(reply, "\"auth\":false"));
+    assert(auth_checks == 1 && strstr(reply, "\"auth\":false") && strstr(reply, "Remote TX is disabled"));
+    remote_tx = true;
 
+    // The old message with a TX password is malformed now: the socket closes
     message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    assert(tx_ws_handler(&req) == ESP_FAIL && auth_checks == 1);
+    req.sess_ctx = NULL;   // that socket is gone: open a new one
+    req.free_ctx = NULL;
+    assert(tx_ws_pre_handshake(&req) == ESP_OK);
+
+    message = "{\"t\":\"tx_auth\"}";
     assert(tx_ws_handler(&req) == ESP_OK);
     assert(auth_checks == 2 && strstr(reply, "\"auth\":true"));
     assert(tx_ws_handler(&req) == ESP_FAIL);
@@ -260,7 +270,7 @@ int main(void)
     message = "{\"t\":\"ft8_arm\",\"msg\":\"CQ K1ABC FN42\",\"hz\":1500,\"odd\":true}";
     assert(tx_ws_handler(&ft8_req) == ESP_FAIL && ft8_arms == 0);
     assert(tx_ws_pre_handshake(&ft8_req) == ESP_OK);
-    message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    message = "{\"t\":\"tx_auth\"}";
     assert(tx_ws_handler(&ft8_req) == ESP_OK);
     message = "{\"t\":\"ft8_ping\"}";
     assert(tx_ws_handler(&ft8_req) == ESP_OK && strstr(reply, "\"mono\":7300"));
