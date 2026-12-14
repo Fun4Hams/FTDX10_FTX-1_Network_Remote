@@ -164,6 +164,18 @@
     border-color: #ef4444;
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
   }
+  .rig-off-btn.rig-on {
+    background: linear-gradient(180deg, #14532d 0%, #0b2e19 100%);
+    color: #86efac;
+    border-color: #166534;
+  }
+  .rig-off-btn.rig-on:hover {
+    background: linear-gradient(180deg, #166534 0%, #14532d 100%);
+    color: #dcfce7;
+    border-color: #22c55e;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.4);
+  }
+  .rig-off-btn:disabled { opacity: 0.6; cursor: wait; }
   .hdr-break { display: none; }
   /* Settings: the gear alone, large */
   .header-controls #btnSettings { font-size: 1.45rem; line-height: 1; padding-top: .1rem; padding-bottom: .1rem; min-width: 2.8rem; }
@@ -258,11 +270,13 @@
   /* VFO Main Frequency Displays */
   .vfo-display-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    /* Side by side when each gets 17rem, else one under the other (the digits stay readable) */
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
     gap: .5rem;
     margin: 0;
   }
   .vfo-box {
+    min-width: 0;
     background: rgba(10, 15, 26, 0.85);
     border: 1px solid #1e293b;
     border-radius: 6px;
@@ -295,6 +309,9 @@
     align-items: center;
     justify-content: space-between;
     gap: .4rem;
+    min-width: 0;
+    /* The digits size to the window's width (cqw below), so a narrow phone or a zoomed page never cuts them off */
+    container-type: inline-size;
   }
   .sub-box .vfd-bezel {
     background: #020509;
@@ -326,7 +343,11 @@
   /* VFD Frequency Readout (Digits + MHz) */
   .freq-readout {
     font-family: 'Chakra Petch', ui-monospace, SFMono-Regular, "Courier New", monospace, sans-serif;
-    font-size: 1.7rem;
+    /* At most the font's size (--vfo-fz); smaller when the window is too narrow. The 9 digits and 2 dots take about
+       5.9em; the mode tag, MHz, the digit padding and the letter spacing take about --vfo-fix */
+    font-size: min(var(--vfo-fz, 1.7rem), calc((100cqw - var(--vfo-fix, 8.6rem)) / 5.9));
+    min-width: 0;
+    white-space: nowrap;
     font-weight: 500;
     letter-spacing: 1.2px;
     color: #38f8ba;
@@ -377,7 +398,7 @@
     font-family: 'Chakra Petch', ui-monospace, SFMono-Regular, sans-serif;
   }
   .vfd-bezel.font-chakra .freq-readout {
-    font-size: 1.7rem;
+    --vfo-fz: 1.7rem;
     font-weight: 500;
     letter-spacing: 1.2px;
   }
@@ -386,7 +407,7 @@
     font-style: italic;
   }
   .vfd-bezel.font-chakra-italic .freq-readout {
-    font-size: 1.7rem;
+    --vfo-fz: 1.7rem;
     font-weight: 500;
     letter-spacing: 1.2px;
   }
@@ -394,7 +415,7 @@
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
   .vfd-bezel.font-jetbrains .freq-readout {
-    font-size: 1.55rem;
+    --vfo-fz: 1.55rem;
     font-weight: 800;
     letter-spacing: 0.5px;
   }
@@ -402,7 +423,7 @@
     font-family: 'Rajdhani', sans-serif;
   }
   .vfd-bezel.font-rajdhani .freq-readout {
-    font-size: 1.85rem;
+    --vfo-fz: 1.85rem;
     font-weight: 600;
     letter-spacing: 1.5px;
   }
@@ -410,7 +431,7 @@
     font-family: 'Share Tech Mono', monospace;
   }
   .vfd-bezel.font-sharetech .freq-readout {
-    font-size: 1.65rem;
+    --vfo-fz: 1.65rem;
     font-weight: 700;
     letter-spacing: 0.8px;
   }
@@ -418,7 +439,7 @@
     font-family: ui-monospace, SFMono-Regular, "Courier New", monospace;
   }
   .vfd-bezel.font-system .freq-readout {
-    font-size: 1.5rem;
+    --vfo-fz: 1.5rem;
     font-weight: 800;
     letter-spacing: 0.5px;
   }
@@ -1035,7 +1056,14 @@
                 -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
   .cwk-paddle.down { background: #b45309; border-color: #fbbf24; color: #fff; }
   .cwk-row input:not([type="checkbox"]) { background: #0b1120; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; padding: .2rem .3rem; }
-  #cwkText { flex: 1 1 10rem; }
+  /* Free text with an × at its right that clears it (shown while there is text) */
+  .cwk-text-wrap { position: relative; display: flex; flex: 1 1 10rem; min-width: 0; }
+  #cwkText { flex: 1 1 auto; min-width: 0; padding-right: 1.9rem; }
+  .cwk-text-clear { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 1.7rem;
+    padding: 0; border: none; border-radius: 3px; background: transparent; color: #94a3b8; font-size: 1.15rem;
+    line-height: 1; cursor: pointer; touch-action: manipulation; }
+  .cwk-text-clear:hover, .cwk-text-clear:focus-visible { color: #e2e8f0; background: rgba(148, 163, 184, .18); }
+  .cwk-text-clear[hidden] { display: none; }
   .cwk-stop { color: #fca5a5; }
   .cwk-info { display: block; font-size: .7rem; color: #fbbf24; min-height: 1em; }
   .cwk-form { display: flex; flex-direction: column; gap: .6rem; width: 100%; }
@@ -1293,7 +1321,7 @@
     .vfo-op-btn { white-space: nowrap; font-size: .68rem; padding: .45rem .2rem; min-height: 2.4rem; }
     .vfo-op-btn .vfo-op-icon { display: none; }
     .vfo-font-select-wrap { grid-column: 1 / -1; }
-    .vfd-bezel .freq-readout, .vfd-bezel[class*="font-"] .freq-readout { font-size: clamp(1.3rem, 8.5vw, 1.85rem); letter-spacing: .5px; }
+    .vfd-bezel .freq-readout, .vfd-bezel[class*="font-"] .freq-readout { --vfo-fz: clamp(1.3rem, 8.5vw, 1.85rem); --vfo-fix: 7.4rem; letter-spacing: .5px; }
     .scope-header { flex-wrap: wrap; row-gap: .25rem; }
     .scope-spans { flex-wrap: wrap; row-gap: .25rem; }
     .scope-span-btn { min-height: 1.9rem; min-width: 2.2rem; }
@@ -1333,7 +1361,7 @@
   #txPanel #txPtt.is-keying:not(.is-transmitting) { background: #15803d; border-color: #22c55e; color: #fff; }
   #txPanel #txPtt.is-ending, #txPanel #txPtt.is-ending.is-transmitting { background: #d97706; border-color: #f59e0b; color: #111827; }
   /* Settings dialog (settings.js) */
-  .settings-dlg { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; margin: auto;
+  .settings-dlg { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); padding: 0; margin: auto;
     background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; }
   .settings-dlg::backdrop { background: rgba(2, 6, 23, .7); }
   .settings-head { display: flex; justify-content: space-between; align-items: center; padding: .5rem .75rem;
@@ -1377,6 +1405,8 @@
   .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }
+  .settings-sub { margin: 1rem 0 .4rem; font-size: .85rem; color: #cbd5e1; }
+  #settingsModelsClear { margin-top: .5rem; }
   .settings-link { color: #38bdf8; font-size: .85rem; }
   .audio-diag { width: 100%; margin-top: .6rem; padding-top: .5rem; border-top: 1px solid #1e293b; }
   .audio-diag-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .35rem; font-size: .8rem; color: #fbbf24; }
@@ -1402,7 +1432,11 @@
   .users-token { font: .75rem 'JetBrains Mono', monospace; color: #4ade80; overflow-wrap: anywhere; user-select: all; }
   @media (max-width: 680px) {
     /* Phone: the whole screen */
-    .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
+    /* The visible height (dvh): 100vh is the height with the browser's bars hidden, so the bottom of the dialog
+       (the last CW macros) was under the browser's or the phone's bar. Room under the last item too */
+    .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; height: 100dvh; max-height: 100dvh;
+      margin: 0; border-radius: 0; }
+    .settings-pane { padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px)); }
     .settings-pane input, .settings-pane select, .cwk-row input { font-size: 16px; }   /* no zoom on focus */
     /* CW keyer: buttons large enough for a finger; To on its own line across the width */
     .cwk-row { gap: .4rem; font-size: .8rem; }

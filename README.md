@@ -61,6 +61,12 @@ The upstream README follows.
 
 *Built for hams by a lazy ham*
 
+**The goal: a low-cost alternative to Yaesu's SCU-LAN10 network remote unit.** One small ESP32-S3 board on the
+radio's USB port puts the FTDX10 or FTX-1 on your network: receive audio, control, the FTDX10's own scope, FT8 /
+CW / RTTY decoding, transmit, power off and (on the FTDX10) power on, all from a browser. There is no PC at the radio and no dedicated
+software on the other end. It is not a copy of the SCU-LAN10 and does not work with Yaesu's remote software; it
+is its own project, open source (GPL-3.0).
+
 ![FTDX10 / FTX-1 Network Remote in a PC browser with an FTDX10: VFO controls, the S-meter, VFO-A and VFO-B, and the radio's own spectrum and waterfall from the ACC socket](docs/network-remote-screenshot.jpg)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
@@ -118,6 +124,7 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
 - **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), for users with the TX right, behind a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
 - **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only; Yaesu CAT **full access** (serial menu `f`, off by default) passes every command, TX included (see [OmniRig](#omnirig-sdruno-cw-skimmer--over-wi-fi-yaesu-cat-over-tcp)).
+- **Power**: **RIG OFF** turns the radio off; with CAT down, **RIG ON** turns the FTDX10 back on, also when it was off when the board started (the FTX-1 cannot be turned on via CAT). See [RIG OFF / RIG ON](#usage).
 - **Phone and tablet**: a one-column layout, the audio kept playing with the screen off, and **Mobile mode** for mobile data (about 15 KB/s instead of 35).
 
 All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). No dedicated software is required.
@@ -480,7 +487,9 @@ access point **`YaesuBridge-XXXX`** (the last four hex digits of its MAC), WPA2,
 3. In a browser on a PC / Mac on the same LAN, open `https://trx-remote.local/` (or `https://<the IP shown in the log>/`). Use `https://`, not `http://`.
 4. Because the certificate is self-signed, **a warning appears**. This is your own device on your own LAN, so check the details and continue (accept) (see "Self-signed certificate").
 5. The login page opens. Log in with your account (on the first start: create the admin account there, if you did not in the serial menu).
-6. Press **POWER / PLAY** to start playing the received audio. The button changes to `PWR OFF / STOP`; press the same button again to stop.
+6. Press **PLAY ON** to start playing the received audio. The button changes to `PLAY OFF`; press the same button again to stop.
+   **MUTE** and the volume slider above each receiver's scope act on this PC only; on the FTDX10 (one receiver)
+   MAIN's MUTE and volume act on both speakers, also with the one-channel Compressed stream.
 
 If it does not work, see "Troubleshooting".
 
@@ -636,10 +645,10 @@ link) and are kept in that browser:
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
-- **Station** (named FT8 before): My call, My grid and QTH (*board*). My call is used by FT8, by the CW keyer macros
+- **Station** (named FT8 before): My call, My grid, QTH and Name (*board*), all in capital letters as they are typed. My call is used by FT8, by the CW keyer macros
   (`{mycall}`) and by the CW and RTTY decoders, which leave My call out of their call scores (they had a field of
   their own before). My grid takes 4 or 6 characters (KN27 or KN27OK): FT8 messages send the first 4, the ADIF log
-  keeps all 6 (MY_GRIDSQUARE). QTH is free text (up to 19 characters) for the CW keyer macros (`{qth}`).
+  keeps all 6 (MY_GRIDSQUARE). QTH and Name are free text (up to 19 characters each) for the CW keyer macros (`{qth}`, `{name}`).
 - **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
@@ -656,7 +665,15 @@ link) and are kept in that browser:
   state; an operator can retry and send ADIF; the settings and Test connection are the admin's.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
-  the full JSON.
+  the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
+  DTR / RTS lines of the COM port), software restart, crash, watchdog, brownout (supply voltage), and how many
+  restarts since power-on. After a crash it also gives its reason, the address and a short backtrace (kept in RTC
+  memory across the restart, since the crash text on the COM port is lost when that port speaks Yaesu CAT); send
+  them with the firmware version to find the cause. The same line is written to the log at boot (BOARD LOG) and
+  is in `/status` as `restart`.
+  Below it, **Downloaded in this browser** lists the files the page keeps in this browser's cache storage
+  (the AI NR models, the CW decoder, the RTTY callsign lists), each with its size, or `not downloaded`; **Delete the
+  downloaded files** removes them (they are downloaded again at their next use).
 
 Remote TX, the TX limit, the SWR limit and Wi-Fi stay in the serial menu. On a phone the
 header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
@@ -664,6 +681,19 @@ lights on one line, the buttons on the next. In a narrow
 PC window the buttons go under the title. On a PC the buttons sit on the right, on the title's line (the build line
 under the title), and stay on the right when a narrow window puts them under it. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
+
+**RIG OFF / RIG ON** (header): RIG OFF turns the radio off (CAT `PS0;`, after a question). The FTX-1 cannot be
+turned on again by CAT (it ignores RIG ON). The FTDX10 can: whenever CAT is down the button turns green and reads
+**RIG ON**, also when the radio was already off when the board started (the radio identifies itself once it is on).
+After a question, the board sends
+`PS1;` every 200 ms for 2 s at the last CAT speed that worked (or the first one it tries), then nothing for 2 s while the radio starts. The
+first `PS1;` wakes the radio and a later one turns it on; in tests, two `PS1;` 1 s apart after a pause did not always
+work, while a PC program that kept polling turned it on at once. It waits up to 35 s for the radio to
+answer, repeating that sequence 8 s later while it does not (at most 3 times), without power-cycling the USB port. Like RIG OFF, it needs an operator or admin account (no TX right).
+In that same state (CAT down, RIG ON shown) the CAT console (serial menu `k`) also accepts lines made only of
+`ID;` and `PS1;`, to turn the radio on by hand: the board keeps the port open, without ID probes, for 8 s after each
+line and sends it at once, as a terminal on a PC would. Nothing else can send `PS1;` to a radio that is off: rigctld
+and Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
@@ -869,7 +899,8 @@ command the board does not answer itself (above) goes to the radio as it is, wit
 the radio's answer goes back to the program: other reads, settings, memories, menus (`EX`), power (`PS0;`)
 and **transmit** (`TX1;` / `TX2;`, CW keying `KY`, tuner `AC`). A program on the allowed IPv4 address can
 then make the radio transmit, without a user account's TX right or the page's SWR protection. `TX0;`, `TX1;` and `TX2;`
-always go to the radio in this mode (a program that keys with `TX1;` unkeys with `TX0;`). The board keeps two
+always go to the radio in this mode (a program that keys with `TX1;` unkeys with `TX0;`); while the radio
+transmits that way, `TX;` answers `TX1;`, as the radio does to a CAT keying (Hamlib, e.g. WS Suite, checks it). The board keeps two
 stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
 program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
@@ -1255,7 +1286,7 @@ and a model (narrow 1.2 MB, wide 15 MB): too large for the firmware. On first us
 from `cdn.jsdelivr.net`, at fixed versions (onnxruntime-web 1.24.3 and the models of
 [e04/deepcw-engine](https://github.com/e04/deepcw-engine) at a fixed commit), checks each file against its
 SHA-256 written in the page, and refuses a file that does not match (the panel shows `ERROR`, the reason is in
-the tooltip). The files are kept in the browser's cache storage, so later visits work without downloading
+the tooltip). The files are kept in the browser's cache storage (listed in Settings → About), so later visits work without downloading
 them again. Only the browser goes to the Internet; the board opens nothing. For this the page's CSP allows
 connections to `https://cdn.jsdelivr.net`, `blob:` scripts (the checked runtime is imported from memory) and
 `'wasm-unsafe-eval'` (compiling the runtime's WebAssembly).
@@ -1314,11 +1345,17 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
     first voice model) costs about 1/45 of it. With AI NR on for both receivers, `AUTO` uses `VOICE LITE` for voice:
     all of the page's audio processing runs on one audio thread of the browser, and two `VOICE` models can need more
     than all of it on a slower PC, which stops the audio (it sounds like a mute).
+  - `V3 (CW / SSB, HF)`: HamNoise's v3 model (2026-12), one model for CW and voice that removes much more of the
+    noise than the others. It is used only in CW and SSB (USB / LSB) between 1.8 and 30 MHz; in any other mode or
+    band the receiver falls back to `AUTO` (the box says so). It is the heaviest: about half of one CPU core per
+    receiver. For listening only, as all of AI NR: tests on recorded and generated CW showed that it makes the CW
+    decoder worse, so the decoders keep the original audio. e04 publishes v3 compiled only (no source).
   - **Strength**: how much of the cleaned audio is heard, the rest being the original (100 % = fully cleaned).
     It starts at 70 %; the value you choose is kept in this browser.
 - The button is green while it works, amber while the model loads, red on an error (the original audio is
   played then; the reason is in the DSP panel).
-- It adds about 0.1 s of delay to what you hear.
+- It adds about 0.1 s of delay to what you hear. On a one-receiver radio (FTDX10), or with the Compressed
+  stream (one channel on the FTDX10), MAIN plays on both speakers, and both get the cleaned audio.
 - A receiver that plays nothing (below −70 dBFS for half a second, e.g. the FTX-1's receiver that is not
   receiving while MAIN and SUB are both on HF) is not processed: its box says `paused` and it costs no CPU.
   It resumes with the first audio.
@@ -1328,9 +1365,11 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
 - The settings are kept in this browser.
 
 **Download from the Internet.** Like the CW decoder, the models are too large for the firmware (CW 1.7 MB,
-voice 4.3 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
+voice 4.3 MB, v3 4.8 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
 [e04/HamNoise](https://github.com/e04/HamNoise) at a fixed commit), checks each against its SHA-256 written in
-the page and refuses a file that does not match. They are kept in the browser's cache storage. Only the
+the page and refuses a file that does not match. If that download fails or does not match, the page takes the
+same files from this repository's copy ([`models/hamnoise/`](models/hamnoise/), unchanged, MIT License, also through
+jsDelivr) with the same check. They are kept in the browser's cache storage (listed in Settings → About). Only the
 browser goes to the Internet; the board opens nothing.
 
 ## OTA update
@@ -1846,7 +1885,7 @@ Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per pad
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
-clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH (both Settings → Station)
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)
 and `{rig}` the radio. A prosign in angle brackets, in a macro or the free text (`<AR>`, `<SK>`, `<BT>`, `<KN>`, or
 any letters such as `<SOS>`), is sent as one character: its letters run together, without the letter space.
 A macro button's tooltip shows its text with these filled in where they are known.
@@ -1855,7 +1894,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]
 [    DIT     ] [    DAH    ]
 [ M5 ] [ M6 ] [ M7 ] [ M8 ]
-[ free text ........ ][SEND]
+[ free text ...... × ][SEND]
 [ ] Training  [STOP]  [-] 20 WPM [+]  To [     ]
 ```
 
@@ -1867,6 +1906,7 @@ A macro button's tooltip shows its text with these filled in where they are know
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
 - **STOP** empties the board's queue and raises the keying line at once.
+- The **×** at the right of the free text field (shown while it holds text) clears it, ready for the next text.
 - On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
 - The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
@@ -1893,7 +1933,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.
-- Phones: the page has a one-column phone layout. On Android / iOS, when the page goes to the background (screen off, another app in front) it closes its own stream and plays `/stream.wav` through an `<audio>` element, which phones keep playing like internet radio; it switches back when the page is visible again. The scope and FT8 pause while it is in the background. Lock-screen controls through Media Session. Whether a given phone keeps it running is up to its power settings; Wi-Fi power saving with the screen off can add gaps.
+- Phones: the page has a one-column phone layout. The MAIN and SUB frequency displays always fit the screen, whatever the VFO font, in portrait and landscape: on a narrow or zoomed screen the digits get smaller, and when the two windows do not fit side by side they go one under the other. On Android / iOS, when the page goes to the background (screen off, another app in front) it closes its own stream and plays `/stream.wav` through an `<audio>` element, which phones keep playing like internet radio; it switches back when the page is visible again. The scope and FT8 pause while it is in the background. Lock-screen controls through Media Session. Whether a given phone keeps it running is up to its power settings; Wi-Fi power saving with the screen off can add gaps.
 
 ## Troubleshooting
 

@@ -12,7 +12,8 @@ const SETTINGS_ITEMS = {
   audio: [() => document.getElementById('streamRateSel')?.closest('label'), () => document.getElementById('audioOutPanel'),
           () => document.getElementById('latencySel')?.closest('label')],
   ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label'),
-        () => document.getElementById('stationQth')?.closest('label')],
+        () => document.getElementById('stationQth')?.closest('label'),
+        () => document.getElementById('stationName')?.closest('label')],
   tx: [() => document.getElementById('micInSel')?.closest('label'), () => document.getElementById('txPttKey')?.closest('label'),
        () => document.getElementById('txMicAdpcm')?.closest('label'), () => document.getElementById('txMicOptions')],
 };
@@ -251,6 +252,7 @@ function settingsShowTab(tab) {
   wlTimer = null;
   if (tab === 'wavelog') authReady.then(() => { wlLoad(true); wlTimer = setInterval(wlLoad, 3000); });
   if (tab === 'about') {
+    settingsModelsLoad();
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
   }
@@ -264,6 +266,9 @@ function settingsAboutRows(d) {
   return [
     ['Firmware', `${d.version || '?'} (${d.build || '?'})`],
     ['Up', d.uptime_s !== undefined ? up(d.uptime_s) : '?'],
+    // Why the board last restarted; after a crash also where (the address and backtrace decode against the build)
+    ['Last restart', d.restart ? `${d.restart.reason}${d.restart.panic ? ` · ${d.restart.panic} at ${d.restart.addr}` : ''}` +
+      ` · ${d.restart.restarts} since power-on${d.restart.bt ? ` · backtrace ${d.restart.bt}` : ''}` : '?'],
     ...(d.eth_ip ? [['Ethernet', `${d.eth_ip} (preferred)`]] : []),
     ['Wi-Fi', d.rssi !== undefined ? `${d.rssi} dBm` + (d.wifi_ch ? `, ${d.ssid ? `"${d.ssid}", ` : ''}channel ${d.wifi_ch}, AP ${d.bssid}` : '') : '?'],
     ['Internal RAM', d.int_free !== undefined ? `${kb(d.int_free)} free, lowest ${kb(d.int_min)}, largest block ${kb(d.int_block)}` : '?'],
@@ -297,6 +302,66 @@ async function settingsAboutLoad() {
     settingsAbout.replaceChildren(dd);
   }
 }
+
+// The files the page downloads from jsDelivr and keeps in this browser's Cache Storage (they are too large for
+// the firmware): one row per cache, the file names and sizes. Read when the About tab opens, not polled.
+const SETTINGS_CACHES = [
+  ['hamnoise-v1', 'AI NR (HamNoise)'],
+  ['deepcw-v1', 'CW decoder (DeepCW)'],
+  ['hamcallsign-v1', 'RTTY callsigns'],
+];
+const settingsModels = document.getElementById('settingsModels');
+const settingsModelsClear = document.getElementById('settingsModelsClear');
+const settingsMb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+
+async function settingsModelRows() {
+  if (typeof caches === 'undefined') return null;
+  const rows = [];
+  for (const [name, label] of SETTINGS_CACHES) {
+    let files = [];
+    if (await caches.has(name)) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const res = await cache.match(req);
+        const size = res ? (await res.blob()).size : 0;
+        files.push(decodeURIComponent(new URL(req.url).pathname.split('/').pop()) + ' ' + settingsMb(size));
+      }
+    }
+    rows.push([label, files.length ? files.join(', ') : 'not downloaded']);
+  }
+  return rows;
+}
+
+async function settingsModelsLoad() {
+  let rows = null;
+  try { rows = await settingsModelRows(); } catch (e) { rows = null; }
+  if (!rows) {
+    const dd = document.createElement('dd');
+    dd.textContent = 'Cache Storage is not available in this browser: the files are downloaded at each use';
+    settingsModels.replaceChildren(dd);
+    settingsModelsClear.hidden = true;
+    return;
+  }
+  settingsModels.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+  settingsModelsClear.hidden = rows.every(([, v]) => v === 'not downloaded');
+}
+
+settingsModelsClear.addEventListener('click', async () => {
+  const info = document.getElementById('settingsModelsInfo');
+  try {
+    for (const [name] of SETTINGS_CACHES) await caches.delete(name);
+    info.textContent = 'Deleted. They are downloaded again at their next use.';
+  } catch (e) {
+    info.textContent = 'Could not delete: ' + (e && e.message || e);
+  }
+  settingsModelsLoad();
+});
 
 settingsMove();
 settingsDlg.querySelector('[data-pane="audio"]').appendChild(audioDiagBox);

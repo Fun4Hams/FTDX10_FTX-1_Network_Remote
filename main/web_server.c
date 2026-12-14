@@ -65,6 +65,7 @@
 #include "log_udp.h"
 #include "net_cfg.h"
 #include "board_log.h"
+#include "reset_info.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "web_server.h"
@@ -97,7 +98,7 @@
 #define STREAM_FIFO_KEEP_MS  200
 #define TLS_RECORD_BYTES     29      // header, explicit nonce and tag of one AES-GCM record (for the wire rate)
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
-#define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
+#define CAT_JSON_BYTES       2112    // measured worst-case GET /cat JSON after adding FTX-1 state, + RIG ON fields
 #define STREAM_READ_TIMEOUT  pdMS_TO_TICKS(200)
 #define KEEPALIVE_IDLE_READS 5       // idle waits (about 1 s) before a keep-alive silence block is sent
 #define KEEPALIVE_FRAMES     64      // length of that block in audio frames
@@ -1388,7 +1389,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 48 + 80 + 32 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704)   // ... + stuck_ends, dram_*, tci
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704 + 240)   // ... + stuck_ends, dram_*, tci, restart
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1579,6 +1580,16 @@ static esp_err_t status_handler(httpd_req_t *req)
             first = false;
         }
         if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "]");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // Why the board last restarted (after a crash: its reason, address and backtrace)
+        static const char key[] = ",\"restart\":";
+        if (STATUS_JSON_BYTES - n > sizeof(key)) {
+            memcpy(json + n, key, sizeof(key));
+            const int m = reset_info_json(json + n + sizeof(key) - 1, STATUS_JSON_BYTES - n - (sizeof(key) - 1));
+            if (m > 0) n += (int)(sizeof(key) - 1) + m;
+            else json[n] = '\0';
+        }
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         usb_audio_output_format_t output;
@@ -1870,7 +1881,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
              "\"vol_main\":%u,\"vol_sub\":%u,"
              "\"sq_main\":%u,\"sq_sub\":%u,"
              "\"notch_main\":%s,\"notch_sub\":%s,\"notch_hz_main\":%u,\"notch_hz_sub\":%u,"
-             "\"age_ms\":%lu,\"devices\":%u,\"cp210x\":%u,\"answered\":%u,\"waiting_for_cat\":%s,\"cat_usb_resets\":%u,\"note\":\"%s\"}",
+             "\"age_ms\":%lu,\"devices\":%u,\"cp210x\":%u,\"answered\":%u,\"waiting_for_cat\":%s,\"power_on_ok\":%s,\"powering_on\":%s,\"cat_usb_resets\":%u,\"note\":\"%s\"}",
              st.connected ? "true" : "false", rig_name, rig_id,
              st.dual_rx ? "true" : "false", st.can_control ? "true" : "false", st.c4fm ? "true" : "false",
              st.sq_max, (unsigned long)st.freq_min, (unsigned long)st.freq_max,
@@ -1890,7 +1901,8 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.notch_main ? "true" : "false", st.notch_sub ? "true" : "false",
              st.notch_hz_main, st.notch_hz_sub,
              (unsigned long)st.age_ms, st.devices, st.cp210x, st.answered,
-             st.waiting_for_cat ? "true" : "false", st.cat_usb_resets, note);
+             st.waiting_for_cat ? "true" : "false", st.power_on_ok ? "true" : "false",
+             st.powering_on ? "true" : "false", st.cat_usb_resets, note);
     if (n > 0 && (size_t)n < sizeof(json)) {
         const char *rx_vfo = st.connected && st.rx_vfo_known
                            ? (st.rx_vfo_sub ? "\"sub\"" : "\"main\"") : "null";
@@ -2999,7 +3011,7 @@ static esp_err_t cat_post_handler(httpd_req_t *req)
     if (r.has_sq) APPLY(cat_set_squelch(r.sub, r.sq));
     if (r.has_notch) APPLY(cat_set_notch(r.sub, r.notch));
     if (r.has_notch_hz) APPLY(cat_set_notch_freq(r.sub, r.notch_hz));
-    if (r.has_power) APPLY(cat_set_power(r.power));
+    if (r.has_power) APPLY(r.power ? cat_power_on() : cat_set_power(false));   // power 1: RIG ON
     if (r.has_pa_band && !r.has_preamp) err = ESP_ERR_INVALID_ARG, ops++;
     if (r.has_preamp) APPLY(cat_set_preamp(r.has_pa_band ? r.pa_band : 0, r.preamp));
     if (r.has_att) APPLY(cat_set_att(r.att));
