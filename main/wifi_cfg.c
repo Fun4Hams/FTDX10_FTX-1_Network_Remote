@@ -166,8 +166,11 @@ static int put_string(char *out, size_t size, const char *s)
 int wifi_cfg_format(const wifi_cfg_t *cfg, char *out, size_t size)
 {
     size_t len = 0;
-#define PUT(...) do { const int w = snprintf(out + len, len < size ? size - len : 0, __VA_ARGS__); \
-                      if (w < 0) return -1; len += (size_t)w; } while (0)
+#define PUT(...) do {                                                                  \
+        const int w = snprintf(out + len, len < size ? size - len : 0, __VA_ARGS__);   \
+        if (w < 0) return -1;                                                          \
+        len += (size_t)w;                                                              \
+    } while (0)
 #define PUTS(s) do { len += (size_t)put_string(out + (len < size ? len : size), len < size ? size - len : 0, s); } while (0)
     if (!size) return -1;
     PUT("{\"nets\":[");
