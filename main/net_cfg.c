@@ -63,6 +63,30 @@ static bool read_acl(const char **p, char *out, size_t size)
     return read_string(p, text, sizeof(text)) && net_acl_parse(text, &acl) && net_acl_format(&acl, out, size) >= 0;
 }
 
+/* An unsigned number in [lo, hi] */
+static bool read_uint(const char **p, unsigned lo, unsigned hi, unsigned *out)
+{
+    skip(p);
+    if (!isdigit((unsigned char)**p)) return false;
+    char *end;
+    const long v = strtol(*p, &end, 10);
+    if (end - *p > 6 || v < (long)lo || v > (long)hi) return false;
+    *p = end;
+    *out = (unsigned)v;
+    return true;
+}
+
+/* The host name (serial menu h): one DNS label of a-z, 0-9 and '-', as app_config_hostname_is_valid() */
+static bool hostname_ok(const char *s)
+{
+    const size_t len = strlen(s);
+    if (len == 0 || len > APP_CONFIG_HOSTNAME_MAX_LEN || s[0] == '-' || s[len - 1] == '-') return false;
+    for (size_t i = 0; i < len; i++) {
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-')) return false;
+    }
+    return true;
+}
+
 /* "" or a dotted IPv4 address */
 static bool ipv4_ok(const char *s)
 {
@@ -100,7 +124,10 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
             static const char *const keys[] = {
                 "rigctl_on", "rigctl_port", "rigctl_trace", "rigctl_allow", "yaesu_on", "yaesu_port",
                 "yaesu_trace", "cat_console", "log_udp_ip", "log_udp_port", "acc_web_on", "acc_web_port",
-                "yaesu_allow", "rigctl_ro", "yaesu_ro", "tci_on", "tci_port", "tci_ro", "tci_allow"};
+                "yaesu_allow", "rigctl_ro", "yaesu_ro", "tci_on", "tci_port", "tci_ro", "tci_allow",
+                // Serial menu t, m, s, f, x → TX, b, o, h (the fork owner's request, 2026-12-15)
+                "tx_enabled", "tx_max_seconds", "swr_max_x10", "yaesu_full", "tci_tx", "board_log", "com_cat",
+                "com_cat_baud", "hostname"};
             unsigned k = 0;
             while (k < sizeof(keys) / sizeof(keys[0]) && strcmp(key, keys[k])) ++k;
             if (k == sizeof(keys) / sizeof(keys[0]) || (seen & (1u << k))) {
@@ -109,7 +136,8 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
             }
             seen |= 1u << k;
             bool ok;
-            char text[sizeof(next.log_udp_ip)];
+            char text[APP_CONFIG_HOSTNAME_MAX_LEN + 1];
+            unsigned number;
             switch (k) {
             case 0:  ok = read_bool(&p, &next.rigctl_enabled); break;
             case 1:  ok = read_port(&p, &next.rigctl_port); break;
@@ -119,7 +147,7 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
             case 5:  ok = read_port(&p, &next.yaesu_port); break;
             case 6:  ok = read_bool(&p, &next.yaesu_debug); break;
             case 7:  ok = read_bool(&p, &next.cat_console); break;
-            case 8:  ok = read_string(&p, text, sizeof(text)) && ipv4_ok(text);
+            case 8:  ok = read_string(&p, text, sizeof(next.log_udp_ip)) && ipv4_ok(text);
                      if (ok) strcpy(next.log_udp_ip, text);
                      break;
             case 9:  ok = read_port(&p, &next.log_udp_port); break;
@@ -131,7 +159,23 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
             case 15: ok = read_bool(&p, &next.tci_enabled); break;
             case 16: ok = read_port(&p, &next.tci_port); break;
             case 17: ok = read_bool(&p, &next.tci_ro); break;
-            default: ok = read_acl(&p, next.tci_allow, sizeof(next.tci_allow)); break;
+            case 18: ok = read_acl(&p, next.tci_allow, sizeof(next.tci_allow)); break;
+            case 19: ok = read_bool(&p, &next.tx_enabled); break;
+            case 20: ok = read_uint(&p, TX_MIN_SECONDS, TX_MAX_SECONDS, &next.tx_max_seconds); break;
+            case 21: ok = read_uint(&p, TX_SWR_MIN, TX_SWR_MAX, &next.swr_max); break;
+            case 22: ok = read_bool(&p, &next.yaesu_full); break;
+            case 23: ok = read_bool(&p, &next.tci_tx); break;
+            case 24: ok = read_bool(&p, &next.board_log); break;
+            case 25: ok = read_bool(&p, &next.com_cat); break;
+            case 26: ok = read_uint(&p, 4800, 115200, &number) &&
+                          (number == 4800 || number == 9600 || number == 19200 || number == 38400 ||
+                           number == 57600 || number == 115200);
+                     if (ok) next.com_cat_baud = number;
+                     break;
+            default: ok = read_string(&p, text, sizeof(text)) && (!text[0] || hostname_ok(text));
+                     // "" = the default name, as DEFAULT in the serial menu
+                     if (ok) strcpy(next.hostname, text[0] ? text : APP_CONFIG_DEFAULT_HOSTNAME);
+                     break;
             }
             if (!ok) {
                 snprintf(why, why_size, "Invalid value for %s", key);
@@ -159,9 +203,9 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         "{\"rigctl_on\":%s,\"rigctl_port\":%u,\"rigctl_trace\":%s,\"rigctl_ro\":%s,\"rigctl_allow\":\"%s\","
         "\"yaesu_on\":%s,\"yaesu_port\":%u,\"yaesu_trace\":%s,\"yaesu_ro\":%s,\"yaesu_allow\":\"%s\",\"cat_console\":%s,"
         "\"log_udp_ip\":\"%s\",\"log_udp_port\":%u,\"acc_web_on\":%s,\"acc_web_port\":%u,"
-        "\"tci_on\":%s,\"tci_port\":%u,\"tci_ro\":%s,\"tci_allow\":\"%s\","
-        "\"serial_only\":{\"hostname\":\"%s\",\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,"
-        "\"yaesu_full\":%s,\"tci_tx\":%s}}",
+        "\"tci_on\":%s,\"tci_port\":%u,\"tci_ro\":%s,\"tci_allow\":\"%s\",\"hostname\":\"%s\","
+        "\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,\"yaesu_full\":%s,\"tci_tx\":%s,"
+        "\"board_log\":%s,\"com_cat\":%s,\"com_cat_baud\":%lu}",
         cfg->rigctl_enabled ? "true" : "false", cfg->rigctl_port, cfg->rigctl_debug ? "true" : "false",
         cfg->rigctl_ro ? "true" : "false", cfg->rigctl_allow,
         cfg->yaesu_enabled ? "true" : "false", cfg->yaesu_port, cfg->yaesu_debug ? "true" : "false",
@@ -170,6 +214,7 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         cfg->acc_web_enabled ? "true" : "false", cfg->acc_web_port,
         cfg->tci_enabled ? "true" : "false", cfg->tci_port, cfg->tci_ro ? "true" : "false", cfg->tci_allow, cfg->hostname,
         cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->yaesu_full ? "true" : "false",
-        cfg->tci_tx ? "true" : "false");
+        cfg->tci_tx ? "true" : "false", cfg->board_log ? "true" : "false", cfg->com_cat ? "true" : "false",
+        (unsigned long)cfg->com_cat_baud);
     return n > 0 && (size_t)n < size ? n : -1;
 }

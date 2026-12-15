@@ -1393,6 +1393,7 @@
   .net-form input[type="number"] { width: 6.5em; }
   .net-form input[type="text"] { width: 9.5em; }
   .net-form input.net-acl { width: 17em; }
+  .net-form input.wifi-ssid { width: 13em; }
   .net-form input.wl-url { width: 22em; }
   .net-form input.wl-key { width: 14em; }
   .net-form select.wl-station { max-width: 22em; }
@@ -1418,7 +1419,7 @@
   .auth-user { font-weight: 600; color: #fbbf24; }
   .auth-role { color: #94a3b8; }
   body.auth-on:not(.may-tx) #txPanel, body.auth-on:not(.may-tx) #txTune { display: none !important; }
-  body.auth-on:not(.role-admin) :is(#btnReboot, .settings-tabs [data-tab="network"], #boardLogSection) { display: none !important; }
+  body.auth-on:not(.role-admin) :is(#btnReboot, .settings-tabs :is([data-tab="network"], [data-tab="wifi"]), #boardLogSection) { display: none !important; }
   body.role-listener :is(#btnRigOff, #catLogSection) { display: none !important; }
   body.role-listener :is(.bm-row, .band-grid, .mode-grid, .dial-section, .zin-btn, .direct-input-row, #antennaTunerRow, .acc-span,
     details.rx-sec[data-sec^="afsql"], details.rx-sec[data-sec^="notch"], details.rx-sec[data-sec^="frontend"],

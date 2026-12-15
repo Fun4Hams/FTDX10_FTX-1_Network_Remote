@@ -10,6 +10,10 @@
 // The serial menu runs before Wi-Fi. Replace the identity at HTTPS startup.
 void https_identity_request_regeneration(void);
 
+// The web page's "new certificate" (serial menu c from the page): forget the stored identity, so the next start
+// makes a new one. ESP_OK also when none was stored.
+esp_err_t https_identity_forget(void);
+
 // Starts HTTPS with the stored identity, or with the embedded fallback when
 // a device identity cannot be loaded or generated.
 esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *config);

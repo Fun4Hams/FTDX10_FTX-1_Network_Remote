@@ -4,7 +4,8 @@
 
 /*
  * The saved Wi-Fi networks (see wifi_nets.c). Network 1 is the SSID and password of serial menu options 1 and 2
- * (app_config); networks 2..5 and the priorities are kept here. Changed from the serial menu only.
+ * (app_config); networks 2..5 and the priorities are kept here. Changed from the serial menu (v) and, for an admin,
+ * from the page's Wi-Fi & system tab (wifi_cfg.h).
  */
 
 #pragma once

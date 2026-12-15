@@ -72,7 +72,7 @@ typedef struct {
     bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
     bool tci_enabled;        /* TCI server (WebSocket), off by default */
-    bool tci_tx;             /* TCI transmit (TRX / TUNE / DRIVE / TX audio), serial menu only, off by default (owner, 2026-12-06) */
+    bool tci_tx;             /* TCI transmit (TRX / TUNE / DRIVE / TX audio), serial menu x or the page (admin), off by default (owner, 2026-12-06) */
     bool tci_ro;             /* TCI read-only: every change of the radio refused (audio and reads still served) */
     uint16_t tci_port;
     char tci_allow[NET_ACL_TEXT_MAX + 1];     /* allowed TCI clients, IPv4 CIDR list, "" = any */

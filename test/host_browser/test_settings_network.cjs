@@ -9,8 +9,8 @@ const html = require('../page.cjs');
 const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro: true, rigctl_allow: '192.168.1.0/24,10.8.0.5', yaesu_on: false,
   yaesu_port: 4533, yaesu_trace: false, yaesu_ro: false, yaesu_allow: '', tci_on: true, tci_port: 40001, tci_ro: false,
   tci_allow: '10.8.0.0/16', cat_console: false, log_udp_ip: '', log_udp_port: 2241, acc_web_on: true,
-  acc_web_port: 8081, serial_only: { hostname: 'ftdx10-remote', tx_enabled: true, tx_max_seconds: 120, swr_max_x10: 30,
-  yaesu_full: false, tci_tx: false } };
+  acc_web_port: 8081, hostname: 'ftdx10-remote', tx_enabled: true, tx_max_seconds: 120, swr_max_x10: 30,
+  yaesu_full: false, tci_tx: false, board_log: false, com_cat: false, com_cat_baud: 38400 };
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -44,10 +44,13 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
   assert.equal(await f('rigctl_allow'), '192.168.1.0/24,10.8.0.5');
   assert.equal(await f('rigctl_ro'), true);
   assert.equal(await f('acc_web_port'), '8081');
-  assert.match(await page.textContent('#netSerialOnly'), /host name ftdx10-remote\.local · remote TX on · TX limit 120 s · SWR limit 3\.0 · Yaesu CAT full access off/);
+  assert.equal(await f('hostname'), 'ftdx10-remote');
+  assert.equal(await f('tx_enabled'), true);
+  assert.equal(await f('swr_max'), '3.0');
+  assert.equal(await f('com_cat_baud'), '38400');
   // Editable without Connect TX, also with remote TX off; no password field; a 503 is retried
   assert.equal(await page.evaluate(() => netForm.elements.pass), undefined, 'no TX password field');
-  cfg.serial_only.tx_enabled = false;
+  cfg.tx_enabled = false;
   await page.click('.settings-tabs [data-tab="audio"]').catch(() => {});
   await page.click('.settings-tabs [data-tab="network"]');
   await page.waitForFunction(() => !netForm.elements.rigctl_port.disabled);
@@ -56,13 +59,28 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
   assert.match(await page.textContent('#netInfo'), /Change, then Save/);
   await page.check('input[name="yaesu_on"]');
   await page.fill('input[name="log_udp_ip"]', '192.168.1.10');
+  await page.fill('input[name="swr_max"]', '2.5');
+  await page.fill('input[name="tx_max_seconds"]', '90');
+  await page.check('input[name="board_log"]');
+  await page.selectOption('select[name="com_cat_baud"]', '115200');
+  // Turning on a switch that can key the radio asks first; Cancel sends nothing
+  await page.check('input[name="yaesu_full"]');
+  let dialogs = [];
+  page.once('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+  await page.click('#netSave');
+  await page.waitForTimeout(200);
+  assert.equal(posts.length, 0);
+  assert.match(dialogs[0], /Yaesu CAT FULL access/);
+  await page.uncheck('input[name="yaesu_full"]');
   await page.click('#netSave');
   await page.waitForFunction(() => /Restart the board/.test(document.getElementById('netInfo').textContent), null, { timeout: 8000 });
   assert.equal(posts.length, 2);
   assert.deepEqual(posts[1].body, { rigctl_on: true, rigctl_trace: false, rigctl_ro: true, yaesu_on: true,
     yaesu_trace: false, yaesu_ro: false, tci_on: true, tci_ro: false, cat_console: false, acc_web_on: true, rigctl_port: 4532,
     yaesu_port: 4533, tci_port: 40001, log_udp_port: 2241, acc_web_port: 8081, rigctl_allow: '192.168.1.0/24,10.8.0.5',
-    yaesu_allow: '', tci_allow: '10.8.0.0/16', log_udp_ip: '192.168.1.10' });
+    yaesu_allow: '', tci_allow: '10.8.0.0/16', log_udp_ip: '192.168.1.10', tx_enabled: false, tci_tx: false,
+    yaesu_full: false, board_log: true, com_cat: false, tx_max_seconds: 90, com_cat_baud: 115200, hostname: 'ftdx10-remote',
+    swr_max_x10: 25 });
   assert.equal(posts[1].headers['x-requested-with'], 'ftx1');
   assert.equal(await page.isVisible('#netRestart'), true);
   // An invalid address is refused by the browser; the board's refusal is shown

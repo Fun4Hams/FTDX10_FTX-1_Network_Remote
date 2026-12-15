@@ -42,8 +42,12 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception (owner's decision, 2026-12-04): the page's Settings → Network tab (POST /netcfg) may change NET rigctl,
    Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
    for an admin (checked on the board; the TX password that guarded it is gone since 2026-12-10); applied at the
-   next restart. Wi-Fi, passwords, TX, the TX / SWR limits, the host name and Yaesu CAT full access stay serial-menu
-   only.
+   next restart.
+   Fork owner's request (Deti, 2026-12-15): every other serial-menu option is in the page too, admin only, with the
+   menu's ranges: remote TX, the TX / SWR limits, TCI transmit, Yaesu CAT full access (asked again when turned on),
+   board log, COM port, host name (POST /netcfg), the saved Wi-Fi networks, access point and OTA login (POST /wificfg,
+   passwords write-only), a new HTTPS certificate and erasing the settings (POST /sysaction). Showing passwords in
+   plain text stays serial-menu only. The TX safety stops themselves (rules 1 and 2) are unchanged.
    Exception (owner's decision, 2026-12-07): when no saved Wi-Fi network is reachable, the board may open its own
    WPA2 access point (`YaesuBridge-XXXX`, password from the serial menu, never open) serving the normal page; it closes
    when a saved network connects, not while transmitting. Wi-Fi setup stays serial-menu only (no captive portal / DNS).
@@ -68,7 +72,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_wifi`, `host_wavelog`, `host_tci`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_wifi`, `host_wifi_cfg`, `host_wavelog`, `host_tci`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.

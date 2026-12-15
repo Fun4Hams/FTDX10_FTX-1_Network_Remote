@@ -66,6 +66,7 @@
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="cw">TX / CW</button>
       <button type="button" role="tab" data-tab="network">Network</button>
+      <button type="button" role="tab" data-tab="wifi" title="Saved Wi-Fi networks, the own access point, the OTA login, certificate and reset">Wi-Fi &amp; system</button>
       <button type="button" role="tab" data-tab="users">Users</button>
       <button type="button" role="tab" data-tab="wavelog">Wavelog</button>
       <button type="button" role="tab" data-tab="about">About</button>
@@ -151,7 +152,7 @@
           <label>Allowed clients <input type="text" name="yaesu_allow" class="net-acl" placeholder="any" maxlength="111"
                  title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
                  pattern="^[0-9.\/, ]*$"></label></fieldset>
-        <fieldset><legend>TCI (WSJT-X, JTDX, Log4OM; transmit only with serial menu x → TX)</legend>
+        <fieldset><legend>TCI (WSJT-X, JTDX, Log4OM)</legend>
           <label><input type="checkbox" name="tci_on"> On</label>
           <label>TCP port <input type="number" name="tci_port" min="1" max="65535" required></label>
           <label title="Frequency, mode, split and audio are read; every change of the radio refused"><input type="checkbox" name="tci_ro"> Read-only</label>
@@ -167,13 +168,52 @@
           <label>TCP port <input type="number" name="acc_web_port" min="1" max="65535" required></label></fieldset>
         <fieldset><legend>CAT console (CAT LOG panel)</legend>
           <label><input type="checkbox" name="cat_console"> On</label></fieldset>
+        <fieldset><legend>Transmit</legend>
+          <label title="Users with the TX right may transmit from the page"><input type="checkbox" name="tx_enabled"> Remote TX</label>
+          <label>TX limit <input type="number" name="tx_max_seconds" min="10" max="600" step="1" required> s</label>
+          <label>SWR limit <input type="number" name="swr_max" min="1.5" max="3" step="0.1" required></label>
+          <label title="TCI programs may key the radio (TRX, TUNE, DRIVE, TX audio). Needs remote TX on and TCI not read-only. TX limit, SWR stop and heartbeat apply"><input type="checkbox" name="tci_tx"> TCI transmit</label>
+          <label title="Every Yaesu CAT command reaches the radio, TX (transmit), PS (power) and EX (menus) included. A network program can then key the radio"><input type="checkbox" name="yaesu_full"> Yaesu CAT full access</label></fieldset>
+        <fieldset><legend>Board</legend>
+          <label>Host name <input type="text" name="hostname" maxlength="63" placeholder="trx-remote"
+                 pattern="^$|^[a-z0-9]([a-z0-9\-]*[a-z0-9])?$" title="a-z, 0-9 and '-' (not at the start or end); empty: trx-remote">.local</label>
+          <label title="BOARD LOG panel: the board's log and diagnostic commands (32 KB of PSRAM)"><input type="checkbox" name="board_log"> Board log</label>
+          <label title="After the boot menu the USB COM port answers Yaesu CAT (OmniRig, WSJT-X ...); its log moves to BOARD LOG"><input type="checkbox" name="com_cat"> COM port as Yaesu CAT</label>
+          <label>Baud <select name="com_cat_baud"><option>4800</option><option>9600</option><option>19200</option>
+            <option>38400</option><option>57600</option><option>115200</option></select></label></fieldset>
         <div class="net-save">
           <button type="submit" id="netSave">Save</button>
           <button type="button" id="netRestart" hidden>Restart the board now</button>
         </div>
         <output id="netInfo" class="settings-note" role="status"></output>
       </form>
-      <p class="settings-note" id="netSerialOnly"></p>
+      <p class="settings-note">Every change is used from the next restart. A new host name brings a new HTTPS certificate.</p>
+    </div>
+    <div class="settings-pane" data-pane="wifi" role="tabpanel" hidden>
+      <form id="wifiForm" class="net-form" autocomplete="off">
+        <fieldset id="wifiNets"><legend>Saved Wi-Fi networks (the one in range with the highest priority is joined)</legend></fieldset>
+        <fieldset><legend>Own access point YaesuBridge-XXXX (when no saved network is reachable)</legend>
+          <label>WPA2 password <input type="password" name="ap_pass" minlength="8" maxlength="63" autocomplete="new-password"></label>
+          <label><input type="checkbox" name="ap_off"> Access point off</label></fieldset>
+        <fieldset><legend>Firmware update (OTA) login</legend>
+          <label>User <input type="text" name="ota_user" maxlength="32" pattern="[!-9;-~]{1,32}" required></label>
+          <label>Password <input type="password" name="ota_pass" minlength="12" maxlength="64" autocomplete="new-password"></label>
+          <label><input type="checkbox" name="ota_off"> OTA off</label></fieldset>
+        <div class="net-save">
+          <button type="submit" id="wifiSave">Save</button>
+          <button type="button" id="wifiRestart" hidden>Restart the board now</button>
+        </div>
+        <output id="wifiInfo" class="settings-note" role="status"></output>
+      </form>
+      <p class="settings-note">Passwords are never shown: an empty field keeps the saved one (a new network name without a
+        password is an open network). A wrong network or password can leave the board unreachable; the serial menu
+        (USB, 115200 baud, Enter in the first 3 s) always works.</p>
+      <form id="sysForm" class="net-form" autocomplete="off">
+        <fieldset><legend>System</legend>
+          <button type="button" id="sysCert" title="The board makes a new HTTPS certificate at the next start; the browser asks to accept it again">New HTTPS certificate</button>
+          <button type="button" id="sysErase" title="All settings and saved Wi-Fi networks back to defaults (the user accounts stay); the board then needs the serial menu">Erase settings</button></fieldset>
+        <output id="sysInfo" class="settings-note" role="status"></output>
+      </form>
     </div>
     <div class="settings-pane" data-pane="users" role="tabpanel" hidden>
       <form id="pwForm" class="net-form" autocomplete="off">
