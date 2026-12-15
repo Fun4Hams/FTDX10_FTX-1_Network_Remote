@@ -143,6 +143,19 @@ static esp_err_t load_pair(https_pair_t *pair)
     return err;
 }
 
+esp_err_t https_identity_forget(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(IDENTITY_NAMESPACE, NVS_READWRITE, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (err != ESP_OK) return err;
+    err = nvs_erase_key(handle, IDENTITY_KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    return err;
+}
+
 static esp_err_t save_pair(const https_pair_t *pair)
 {
     nvs_handle_t handle;

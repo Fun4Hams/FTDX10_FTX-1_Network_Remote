@@ -64,6 +64,8 @@
 #include "qso_log.h"
 #include "log_udp.h"
 #include "net_cfg.h"
+#include "wifi_cfg.h"
+#include "wifi_nets.h"
 #include "board_log.h"
 #include "reset_info.h"
 #include "mbedtls/platform_util.h"
@@ -3135,6 +3137,129 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
     return result;
 }
 
+/* The Wi-Fi tab's settings as they are saved: serial menu 1 / 2 (app_config), v (wifi_nets) and 3 / 4 (OTA) */
+static void wificfg_load(wifi_cfg_t *w, app_config_t *cfg)
+{
+    app_config_get(cfg);
+    memset(w, 0, sizeof(*w));
+    for (int n = 1; n <= WIFI_NETS_MAX; n++) wifi_nets_get(cfg, n, &w->net[n - 1]);
+    wifi_nets_ap_pass(w->ap_pass, sizeof(w->ap_pass));
+    strlcpy(w->ota_user, cfg->ota_user[0] ? cfg->ota_user : "ota", sizeof(w->ota_user));
+    strlcpy(w->ota_pass, cfg->ota_pass, sizeof(w->ota_pass));
+}
+
+/* GET /wificfg: the saved networks, their priorities and whether each password is set; never a password */
+static esp_err_t wificfg_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) return ESP_OK;
+    wifi_cfg_t *w = heap_caps_malloc(sizeof(*w), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    app_config_t *cfg = heap_caps_malloc(sizeof(*cfg), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *json = heap_caps_malloc(WIFI_CFG_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int n = -1;
+    if (w && cfg && json) {
+        wificfg_load(w, cfg);
+        n = wifi_cfg_format(w, json, WIFI_CFG_OUT_BYTES);
+    }
+    if (w) mbedtls_platform_zeroize(w, sizeof(*w));
+    if (cfg) mbedtls_platform_zeroize(cfg, sizeof(*cfg));
+    const esp_err_t err = send_json(req, json ? json : "", n, WIFI_CFG_OUT_BYTES);
+    free(json);
+    free(cfg);
+    free(w);
+    return err;
+}
+
+/* POST /wificfg: change them (the fork owner's request, 2026-12-15). Admin only; saved at once, used from the next
+ * restart, as in the serial menu. Not while transmitting (a flash write would cut the USB audio). */
+static esp_err_t wificfg_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= WIFI_CFG_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char *body = heap_caps_malloc(WIFI_CFG_JSON_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    wifi_cfg_t *was = heap_caps_malloc(2 * sizeof(*was), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    app_config_t *cfg = heap_caps_malloc(sizeof(*cfg), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char why[96];
+    esp_err_t result;
+    if (!body || !was || !cfg) {
+        result = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    } else if (!content_type_is_json(req) || !read_body(req, body, WIFI_CFG_JSON_BYTES)) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    } else {
+        wifi_cfg_t *next = was + 1;
+        wificfg_load(was, cfg);
+        *next = *was;
+        if (!wifi_cfg_apply_json(body, next, why, sizeof(why))) {
+            result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
+        } else if (flash_write_would_disturb_tx()) {
+            result = send_tx_busy(req);
+        } else {
+            esp_err_t err = ESP_OK;
+            if (strcmp(next->net[0].ssid, was->net[0].ssid) || strcmp(next->net[0].pass, was->net[0].pass) ||
+                strcmp(next->ota_user, was->ota_user) || strcmp(next->ota_pass, was->ota_pass)) {
+                strlcpy(cfg->wifi_ssid, next->net[0].ssid, sizeof(cfg->wifi_ssid));
+                strlcpy(cfg->wifi_pass, next->net[0].pass, sizeof(cfg->wifi_pass));
+                strlcpy(cfg->ota_user, next->ota_user, sizeof(cfg->ota_user));
+                strlcpy(cfg->ota_pass, next->ota_pass, sizeof(cfg->ota_pass));
+                err = app_config_save(cfg);
+            }
+            for (int n = 0; n < WIFI_NETS_MAX && err == ESP_OK; n++) {
+                if (memcmp(&next->net[n], &was->net[n], sizeof(next->net[n]))) err = wifi_nets_set(n + 1, &next->net[n]);
+            }
+            if (err == ESP_OK && strcmp(next->ap_pass, was->ap_pass)) err = wifi_nets_set_ap_pass(next->ap_pass);
+            if (err != ESP_OK) {
+                result = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not saved");
+            } else {
+                ESP_LOGI(TAG, "Wi-Fi / OTA settings changed from the web page; used at the next restart");
+                static const char ok[] = "{\"ok\":true,\"restart\":true}";
+                result = send_json(req, ok, (int)strlen(ok), sizeof(ok));
+            }
+        }
+    }
+    if (cfg) mbedtls_platform_zeroize(cfg, sizeof(*cfg));
+    if (was) mbedtls_platform_zeroize(was, 2 * sizeof(*was));
+    if (body) mbedtls_platform_zeroize(body, WIFI_CFG_JSON_BYTES);
+    free(cfg);
+    free(was);
+    free(body);
+    return result;
+}
+
+/* POST /sysaction: serial menu c ({"action":"cert"}: a new HTTPS certificate at the next start) and 8
+ * ({"action":"erase"}: the settings and saved Wi-Fi networks back to defaults; the user accounts stay). Admin only
+ * (the fork owner's request, 2026-12-15). */
+static esp_err_t sysaction_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    char body[40];
+    if (!content_type_is_json(req) || !read_body(req, body, sizeof(body))) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    }
+    const bool cert = !strcmp(body, "{\"action\":\"cert\"}");
+    const bool erase = !strcmp(body, "{\"action\":\"erase\"}");
+    if (!cert && !erase) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Unknown action");
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);
+    esp_err_t err;
+    if (cert) {
+        err = https_identity_forget();
+        ESP_LOGI(TAG, "HTTPS certificate forgotten from the web page; a new one is made at the next start");
+    } else {
+        err = app_config_erase();
+        const esp_err_t nets = wifi_nets_erase();
+        if (err == ESP_OK) err = nets;
+        ESP_LOGW(TAG, "Settings erased to defaults from the web page; the next start opens the serial setup menu");
+    }
+    if (err != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not done");
+    static const char ok[] = "{\"ok\":true,\"restart\":true}";
+    return send_json(req, ok, (int)strlen(ok), sizeof(ok));
+}
+
 /* GET /syslog?since=N: the board's log from byte N (serial menu b). Text; X-Log-Next is the N for next time.
  * 404 while the log is not kept (the page then hides its BOARD LOG panel). */
 static esp_err_t syslog_handler(httpd_req_t *req)
@@ -3532,9 +3657,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below (30), /ota, the 6 of web_auth (login, logout, me, users), the 4 of Wavelog and one spare;
+    // The routes below (33), /ota, the 6 of web_auth (login, logout, me, users), the 4 of Wavelog and one spare;
     // a route over the limit is not registered and the server does not start
-    config.httpd.max_uri_handlers = 42;
+    config.httpd.max_uri_handlers = 45;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3564,6 +3689,9 @@ esp_err_t web_server_start(void)
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
+        {.uri = "/wificfg",    .method = HTTP_GET,  .handler = wificfg_get_handler},
+        {.uri = "/wificfg",    .method = HTTP_POST, .handler = wificfg_post_handler},
+        {.uri = "/sysaction",  .method = HTTP_POST, .handler = sysaction_handler},
         {.uri = "/cwcfg",      .method = HTTP_GET,  .handler = cwcfg_get_handler},
         {.uri = "/cwcfg",      .method = HTTP_POST, .handler = cwcfg_post_handler},
         {.uri = "/syslog",     .method = HTTP_GET,  .handler = syslog_handler},

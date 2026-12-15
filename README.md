@@ -657,10 +657,20 @@ link) and are kept in that browser:
   the allowed client IPv4, Log4OM UDP
   (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Admins see and change them
   (`POST /netcfg`, the owner's decision of 2026-12-04; the board checks the admin role. The TX password that guarded
-  them is gone since 2026-12-10). Remote TX may stay off. They are
+  them is gone since 2026-12-10). Remote TX may stay off. Since 2026-12-15 (the fork owner's request) the tab also
+  has every other switch of the serial menu: **Transmit** (remote TX, TX limit 10–600 s, SWR limit 1.5–3.0, TCI
+  transmit, Yaesu CAT full access; turning on one that lets something key the radio asks first) and **Board** (host
+  name, board log, the COM port as Yaesu CAT and its baud rate). They are
   saved on the board and used from the next restart (**Restart the board now**). Not saved while transmitting (the
-  page retries after the frame). Wi-Fi, passwords, remote TX, the TX and SWR limits, the host name, Yaesu CAT full
-  access and TCI transmit stay in the serial menu; the tab shows them.
+  page retries after the frame).
+- **Wi-Fi & system** (admin): serial menu 1, 2, v, 3, 4, c and 8 in the page. The five saved Wi-Fi networks (name,
+  password, Open, priority 1–9), the board's own access point password (or off) and the OTA login (user, password of
+  12+ characters, or off), sent with `POST /wificfg` and used from the next restart. Passwords are never shown: an
+  empty field keeps the saved one; a new network name needs its password or Open. Changing network 1 asks first (a
+  wrong password can leave the board unreachable; the serial menu always works). **New HTTPS certificate** makes the
+  board a new one at the next start; **Erase settings** (type ERASE) sets the settings and saved networks back to
+  defaults (the user accounts stay), after which the board needs the serial menu. The accounts and their passwords
+  (serial menu 9 and 0) are in Users. Only "show passwords in plain text" (5) stays in the serial menu.
 - **Wavelog:** the board's Wavelog client (see "Wavelog (instead of WaveLogGate)"). Everyone logged in sees its
   state; an operator can retry and send ADIF; the settings and Test connection are the admin's.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
@@ -776,8 +786,11 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `c` = CRC-32 of the record, `a` = the ADIF record); 503 while transmitting |
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
-| `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them (admin): JSON with any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value (an old `pass` key too), 403 for a user who is not an admin (remote TX may be off), 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `GET /netcfg` | The settings the Settings → Network tab can change (never a password) |
+| `POST /netcfg` | Change them (admin): JSON with any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`, `tx_enabled`, `tx_max_seconds` (10–600), `swr_max_x10` (15–30), `tci_tx`, `yaesu_full`, `board_log`, `com_cat`, `com_cat_baud` (4800 … 115200), `hostname` (`""` = default); saved, used from the next restart. 400 on an invalid value (an old `pass` key too), 403 for a user who is not an admin (remote TX may be off), 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `GET /wificfg` | The saved Wi-Fi networks (`nets`: name, priority, whether a password is set), whether the access point and OTA passwords are set, the OTA user (admin; never a password) |
+| `POST /wificfg` | Change them (admin): any of `ssid1`…`ssid5`, `pass1`…`pass5` (`""` = open, else 8–63 characters or 64 hex digits), `prio1`…`prio5` (1–9), `ap_pass` (`""` = off, else 8–63), `ota_user`, `ota_pass` (`""` = OTA off, else 12+); network 1 cannot be cleared. Saved at once, used from the next restart; 400 on an invalid value, 503 while transmitting |
+| `POST /sysaction` | `{"action":"cert"}`: a new HTTPS certificate at the next start; `{"action":"erase"}`: settings and saved Wi-Fi networks back to defaults (user accounts stay). Admin only |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
@@ -942,7 +955,7 @@ number for the port (default **40001**; not 80, 443 or the port of another serve
   the main internal RAM is below 16 KB, and audio blocks are not sent below 12 KB.
 
 **Transmit (opt-in).** Off by default: then `TRX`, `TUNE`, `DRIVE` and TX audio are answered with the current state
-and `TX_ENABLE:0,false`. With **x → TX** on (serial menu only; not with read-only) and remote TX on (serial menu),
+and `TX_ENABLE:0,false`. With **x → TX** on (or TCI transmit in Settings → Network; not with read-only) and remote TX on,
 the board says `TX_ENABLE:0,true` and a TCI client may transmit:
 
 - `TRX:0,true,tci` keys the radio with the client's **TX audio**: the board asks for it with `TX_CHRONO` (real time,

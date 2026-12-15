@@ -55,10 +55,15 @@ int main(void)
         "{\"yaesu_ro\":1}",
         "{\"log_udp_ip\":\"pc.local\"}",
         "{\"rigctl_on\":1}",
-        "{\"tx_enabled\":true}",                     // serial menu only
-        "{\"yaesu_full\":true}",
-        "{\"tci_tx\":true}",                         // serial menu only
-        "{\"hostname\":\"other\"}",
+        "{\"tx_enabled\":1}",
+        "{\"tx_max_seconds\":9}",                    // the serial menu's ranges: 10..600 s
+        "{\"tx_max_seconds\":601}",
+        "{\"swr_max_x10\":14}",                      // 1.5..3.0
+        "{\"swr_max_x10\":31}",
+        "{\"com_cat_baud\":14400}",                  // 4800, 9600, 19200, 38400, 57600, 115200
+        "{\"hostname\":\"Other\"}",                  // lowercase a-z, 0-9, '-'
+        "{\"hostname\":\"-x\"}",
+        "{\"hostname\":\"a.local\"}",
         "{\"rigctl_on\":true,\"rigctl_on\":false}",
         "{\"rigctl_on\":true} trailing",
         "{\"log_udp_ip\":\"a\\\"b\"}",
@@ -70,14 +75,22 @@ int main(void)
     assert(!net_cfg_apply_json("{\"pass\":\"x\"}", &c, why, sizeof(why)) &&
            !strcmp(why, "Unknown or repeated setting: pass"));
     assert(net_cfg_apply_json("{}", &c, why, sizeof(why)) && !memcmp(&c, &before, sizeof(c)));
-    // GET /netcfg: the settings, and the serial-menu-only ones for display; never a password
+    // The other serial-menu switches (the fork owner's request, 2026-12-15)
+    assert(net_cfg_apply_json("{\"tx_enabled\":false,\"tx_max_seconds\":600,\"swr_max_x10\":15,\"yaesu_full\":true,"
+                              "\"tci_tx\":true,\"board_log\":true,\"com_cat\":true,\"com_cat_baud\":115200,"
+                              "\"hostname\":\"shack-2\"}", &c, why, sizeof(why)));
+    assert(!c.tx_enabled && c.tx_max_seconds == 600 && c.swr_max == 15 && c.yaesu_full && c.tci_tx && c.board_log);
+    assert(c.com_cat && c.com_cat_baud == 115200 && !strcmp(c.hostname, "shack-2"));
+    assert(net_cfg_apply_json("{\"hostname\":\"\",\"tx_max_seconds\":10,\"swr_max_x10\":30}", &c, why, sizeof(why)));
+    assert(!strcmp(c.hostname, APP_CONFIG_DEFAULT_HOSTNAME) && c.tx_max_seconds == 10 && c.swr_max == 30);
+    // GET /netcfg: the settings; never a password
     char out[NET_CFG_OUT_BYTES];
     c = base();
     c.yaesu_full = true;
     c.tci_tx = true;
     assert(net_cfg_format(&c, out, sizeof(out)) > 0);
     assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true") &&
-           strstr(out, "\"tci_tx\":true}}"));
+           strstr(out, "\"tci_tx\":true,\"board_log\":false,\"com_cat\":false,\"com_cat_baud\":0}"));
     assert(strstr(out, "\"rigctl_ro\":false") && strstr(out, "\"yaesu_allow\":\"\""));
     assert(strstr(out, "\"tci_on\":false,\"tci_port\":40001,\"tci_ro\":false,\"tci_allow\":\"\""));
     assert(strstr(out, "\"hostname\":\"ftdx10-remote\"") && !strstr(out, "pass"));
@@ -89,6 +102,8 @@ int main(void)
         l[NET_ACL_TEXT_MAX] = '\0';
     }
     strcpy(big.log_udp_ip, "255.255.255.255");
+    big.com_cat_baud = 115200;
+    big.tx_max_seconds = 600;
     memset(big.hostname, 'h', sizeof(big.hostname) - 1);
     assert(net_cfg_format(&big, out, sizeof(out)) > 0);
     assert(net_cfg_format(&c, out, 40) == -1);

@@ -247,6 +247,7 @@ function settingsShowTab(tab) {
     audioDiagTimer = setInterval(audioDiagLoad, 2000);
   }
   if (tab === 'network') netLoad();
+  if (tab === 'wifi') wifiLoad();
   if (tab === 'users') authReady.then(usersLoad);
   clearInterval(wlTimer);
   wlTimer = null;
@@ -387,19 +388,29 @@ settingsDlg.addEventListener('close', () => {
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
 settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
 
-// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to and changed by admins
-// (GET / POST /netcfg, the role checked on the board; the TX password that guarded it is gone since 2026-12-10), also
-// while remote TX is off. Saved on the board and used from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
-// serial menu.
+// ---- Network: the board's network services (the owner's decision, 2026-12-04) and, since the fork owner's request of
+// 2026-12-15, every other serial-menu switch (remote TX, TX / SWR limits, TCI transmit, Yaesu CAT full access, board
+// log, COM port, host name). Shown to and changed by admins (GET / POST /netcfg, the role checked on the board; the
+// TX password that guarded it is gone since 2026-12-10), also while remote TX is off. Saved on the board and used
+// from the next restart.
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
 const netRestart = document.getElementById('netRestart');
 const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_trace', 'yaesu_ro', 'tci_on', 'tci_ro',
-  'cat_console', 'acc_web_on'];
-const NET_PORTS = ['rigctl_port', 'yaesu_port', 'tci_port', 'log_udp_port', 'acc_web_port'];
-const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'tci_allow', 'log_udp_ip'];
+  'cat_console', 'acc_web_on', 'tx_enabled', 'tci_tx', 'yaesu_full', 'board_log', 'com_cat'];
+const NET_PORTS = ['rigctl_port', 'yaesu_port', 'tci_port', 'log_udp_port', 'acc_web_port', 'tx_max_seconds',
+  'com_cat_baud'];
+const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'tci_allow', 'log_udp_ip', 'hostname'];
+// Switches that let something key the radio: asked again when turned on
+const NET_TX_RISK = {
+  tx_enabled: 'Remote TX on: users with the TX right can transmit from the page.',
+  tci_tx: 'TCI transmit on: a TCI program on the allowed addresses can key the radio (with remote TX on).',
+  yaesu_full: 'Yaesu CAT FULL access: every command reaches the radio, TX (transmit), PS (power) and EX (menus) included. ' +
+    'A network program can then key the radio; the board sends TX0 after the TX limit and when it disconnects.',
+};
 
 let netLoaded = false;
+let netSaved = {};
 
 function netEditable() {
   const can = netLoaded;
@@ -415,14 +426,11 @@ async function netLoad() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     netLoaded = true;
+    netSaved = d;
     NET_BOOLS.forEach((k) => { netForm.elements[k].checked = !!d[k]; });
     NET_PORTS.forEach((k) => { netForm.elements[k].value = d[k]; });
     NET_TEXTS.forEach((k) => { netForm.elements[k].value = d[k] || ''; });
-    const s = d.serial_only || {};
-    document.getElementById('netSerialOnly').textContent =
-      `Serial menu only: host name ${s.hostname || '?'}.local · remote TX ${s.tx_enabled ? 'on' : 'off'} · ` +
-      `TX limit ${s.tx_max_seconds} s · SWR limit ${((s.swr_max_x10 || 0) / 10).toFixed(1)} · ` +
-      `Yaesu CAT full access ${s.yaesu_full ? 'ON' : 'off'} · TCI transmit ${s.tci_tx ? 'ON' : 'off'} · Wi-Fi and passwords.`;
+    netForm.elements.swr_max.value = ((d.swr_max_x10 || 30) / 10).toFixed(1);
     netInfo.textContent = '';
   } catch (e) {
     netLoaded = false;
@@ -436,8 +444,11 @@ netForm.addEventListener('submit', async (e) => {
   if (!netEditable() || !netForm.reportValidity()) return;
   const body = {};
   NET_BOOLS.forEach((k) => { body[k] = netForm.elements[k].checked; });
-  NET_PORTS.forEach((k) => { body[k] = netForm.elements[k].valueAsNumber; });
+  NET_PORTS.forEach((k) => { body[k] = Number(netForm.elements[k].value); });
   NET_TEXTS.forEach((k) => { body[k] = netForm.elements[k].value.trim(); });
+  body.swr_max_x10 = Math.round(Number(netForm.elements.swr_max.value) * 10);
+  const risks = Object.keys(NET_TX_RISK).filter((k) => body[k] && !netSaved[k]).map((k) => NET_TX_RISK[k]);
+  if (risks.length && !confirm(risks.join('\n\n') + '\n\nSave?')) return;
   netInfo.textContent = 'Saving…';
   try {
     let res;
@@ -448,6 +459,7 @@ netForm.addEventListener('submit', async (e) => {
       await new Promise((done) => setTimeout(done, 3000));
     }
     if (!res.ok) { netInfo.textContent = (await res.text()).trim() || 'HTTP ' + res.status; return; }
+    netSaved = body;
     netInfo.textContent = 'Saved on the board. Restart the board to apply.';
     netRestart.hidden = false;
   } catch (err) {
@@ -455,3 +467,127 @@ netForm.addEventListener('submit', async (e) => {
   }
 });
 netRestart.addEventListener('click', () => document.getElementById('btnReboot').click());
+
+// ---- Wi-Fi & system (the fork owner's request, 2026-12-15): serial menu 1, 2, v (saved networks, priorities, the
+// own access point), 3, 4 (OTA login), c (new HTTPS certificate) and 8 (erase settings). Admin only, checked on the
+// board. Passwords are write-only: GET /wificfg says only whether one is set.
+const wifiForm = document.getElementById('wifiForm');
+const wifiInfo = document.getElementById('wifiInfo');
+const wifiRestart = document.getElementById('wifiRestart');
+const sysInfo = document.getElementById('sysInfo');
+let wifiSaved = null;
+
+(function wifiBuildRows() {
+  const box = document.getElementById('wifiNets');
+  for (let n = 1; n <= 5; n++) {
+    const row = document.createElement('div');
+    row.className = 'net-save';
+    row.innerHTML = `<label>${n}) Name <input type="text" class="wifi-ssid" name="ssid${n}" maxlength="32"` +
+      `${n === 1 ? ' required' : ''} placeholder="${n === 1 ? 'required' : 'empty'}"></label>` +
+      `<label>Password <input type="password" name="pass${n}" maxlength="64" autocomplete="new-password"></label>` +
+      `<label><input type="checkbox" name="open${n}"> Open</label>` +
+      `<label>Priority <select name="prio${n}">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => `<option>${p}</option>`).join('')}</select></label>`;
+    box.appendChild(row);
+  }
+})();
+
+function wifiPassField(name, set) {
+  const el = wifiForm.elements[name];
+  el.value = '';
+  el.placeholder = set ? 'saved (unchanged)' : 'not set';
+}
+
+async function wifiLoad() {
+  wifiRestart.hidden = true;
+  [...wifiForm.elements].forEach((el) => { if (el.id !== 'wifiRestart') el.disabled = true; });
+  try {
+    const res = await fetch('/wificfg', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    wifiSaved = d;
+    d.nets.forEach((net, i) => {
+      const n = i + 1;
+      wifiForm.elements['ssid' + n].value = net.ssid;
+      wifiPassField('pass' + n, net.pass);
+      wifiForm.elements['open' + n].checked = !!net.ssid && !net.pass;
+      wifiForm.elements['prio' + n].value = String(net.prio);
+    });
+    wifiPassField('ap_pass', d.ap_pass);
+    wifiForm.elements.ap_off.checked = !d.ap_pass;
+    wifiForm.elements.ota_user.value = d.ota_user;
+    wifiPassField('ota_pass', d.ota_pass);
+    wifiForm.elements.ota_off.checked = !d.ota_pass;
+    [...wifiForm.elements].forEach((el) => { el.disabled = false; });
+    wifiInfo.textContent = 'Change, then Save';
+  } catch (e) {
+    wifiSaved = null;
+    wifiInfo.textContent = 'Wi-Fi settings unavailable';
+  }
+}
+
+wifiForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!wifiSaved || !wifiForm.reportValidity()) return;
+  const f = wifiForm.elements;
+  const body = {};
+  for (let n = 1; n <= 5; n++) {
+    const was = wifiSaved.nets[n - 1];
+    const ssid = f['ssid' + n].value;
+    const pass = f['pass' + n].value;
+    if (ssid !== was.ssid) body['ssid' + n] = ssid;
+    if (f['open' + n].checked) {
+      if (was.pass || ssid !== was.ssid) body['pass' + n] = '';
+    } else if (pass) {
+      if (pass.length < 8) { wifiInfo.textContent = `Network ${n}: a password needs 8 to 63 characters`; return; }
+      body['pass' + n] = pass;
+    } else if (ssid && ssid !== was.ssid) {
+      wifiInfo.textContent = `Network ${n}: enter its password, or tick Open`;
+      return;
+    }
+    if (Number(f['prio' + n].value) !== was.prio) body['prio' + n] = Number(f['prio' + n].value);
+  }
+  if (f.ap_off.checked) { if (wifiSaved.ap_pass) body.ap_pass = ''; } else if (f.ap_pass.value) body.ap_pass = f.ap_pass.value;
+  if (f.ota_user.value !== wifiSaved.ota_user) body.ota_user = f.ota_user.value;
+  if (f.ota_off.checked) { if (wifiSaved.ota_pass) body.ota_pass = ''; } else if (f.ota_pass.value) body.ota_pass = f.ota_pass.value;
+  if (!Object.keys(body).length) { wifiInfo.textContent = 'Nothing changed'; return; }
+  if ((body.ssid1 !== undefined || body.pass1 !== undefined) &&
+      !confirm('Network 1 changes. With a wrong name or password the board may not come back on this network ' +
+               '(other saved networks, the own access point and the serial menu still work). Save?')) return;
+  wifiInfo.textContent = 'Saving…';
+  try {
+    let res;
+    for (let attempt = 0; ; ++attempt) {
+      res = await fetch('/wificfg', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body) });
+      if (res.status !== 503 || attempt >= 20) break;
+      wifiInfo.textContent = 'Saving after the transmission…';
+      await new Promise((done) => setTimeout(done, 3000));
+    }
+    if (!res.ok) { wifiInfo.textContent = (await res.text()).trim() || 'HTTP ' + res.status; return; }
+    await wifiLoad();
+    wifiInfo.textContent = 'Saved on the board. Restart the board to apply.';
+    wifiRestart.hidden = false;
+  } catch (err) {
+    wifiInfo.textContent = 'No connection to the board';
+  }
+});
+wifiRestart.addEventListener('click', () => document.getElementById('btnReboot').click());
+
+async function sysAction(action, question, done) {
+  if (!confirm(question)) return;
+  sysInfo.textContent = 'Working…';
+  try {
+    const res = await fetch('/sysaction', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify({ action }) });
+    sysInfo.textContent = res.ok ? done : (await res.text()).trim() || 'HTTP ' + res.status;
+  } catch (err) {
+    sysInfo.textContent = 'No connection to the board';
+  }
+}
+document.getElementById('sysCert').addEventListener('click', () => sysAction('cert',
+  'Make a new HTTPS certificate at the next start? The browser will ask to accept the new one.',
+  'Done: restart the board for the new certificate, then accept it in the browser.'));
+document.getElementById('sysErase').addEventListener('click', () => {
+  if (prompt('Erase all settings and saved Wi-Fi networks (the user accounts stay)? After a restart the board has ' +
+             'no Wi-Fi and needs the serial menu (USB). Type ERASE to confirm:') !== 'ERASE') return;
+  sysAction('erase', 'Last chance: erase the settings now?',
+    'Erased. The board keeps running until its next restart, then opens the serial setup menu.');
+});
