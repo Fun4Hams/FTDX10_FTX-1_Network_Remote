@@ -103,3 +103,13 @@ tests on the radio. Merge only after the owner confirms.
   the page arms each next message (owner's decision, 2026-12-01), a QSO message at most 5 times without
   an answer; FT8 runs without the page focused, behind the user's TX right, heartbeat and TX safety stops.
 - The owner (YO9VA) writes in Romanian: answer in Romanian.
+
+## Known issues (open)
+
+- **Yaesu CAT over TCP drops clients (seen 2026-12-18, FTX-1, full access on, fw built after PR #9).** A client that
+  sends `NL0;RL0;BC0;AG0;PC;FA;` every 0.5 s gets every answer, but the connection still ends after 13 to 20 s; every
+  0.05 s it ends in under a second. The board does not restart, and nothing in `yaesu_catd.c` closes a client that
+  reads its answers, so the cause is probably outside the server (the network stack running out of TCP connections
+  while the web page is open is the first suspect). Not yet checked: the same test with no page open, and the serial
+  console at the moment of the drop. Also: only one full-access command can wait for the radio at a time for all
+  clients (`s_pass` in `cat.c`), so with two clients each start overwrites the other's wait and that one gets `?;`.
