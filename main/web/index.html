@@ -213,6 +213,12 @@
           <button type="button" id="sysCert" title="The board makes a new HTTPS certificate at the next start; the browser asks to accept it again">New HTTPS certificate</button>
           <button type="button" id="sysErase" title="All settings and saved Wi-Fi networks back to defaults (the user accounts stay); the board then needs the serial menu">Erase settings</button></fieldset>
         <output id="sysInfo" class="settings-note" role="status"></output>
+        <fieldset><legend>Firmware update</legend>
+          <label>Image <input type="file" id="fwFile" accept=".bin,application/octet-stream"
+            title="network_remote.bin (or network_remote_ota.bin) from the build; the settings are kept"></label>
+          <button type="button" id="fwUpload" disabled>Update firmware</button>
+          <progress id="fwProgress" max="1" value="0" hidden></progress></fieldset>
+        <output id="fwInfo" class="settings-note" role="status"></output>
       </form>
     </div>
     <div class="settings-pane" data-pane="users" role="tabpanel" hidden>

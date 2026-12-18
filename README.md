@@ -1389,6 +1389,13 @@ browser goes to the Internet; the board opens nothing.
 
 You can rewrite the firmware over the network.
 
+**From the page:** an admin opens Settings → System → **Firmware update**, picks `network_remote.bin` from the build
+(or `network_remote_ota.bin` from a test zip) and presses **Update firmware**. The page shows the upload's progress,
+the board checks the image, restarts into it, and the page reloads when the board is back. It is the same `POST /ota`
+as below, authorized by the admin's login, so the settings are kept and a broken image changes nothing.
+
+**With curl:**
+
 ```bash
 source ~/esp/esp-idf/export.sh   # not needed inside the Dev Container
 idf.py build

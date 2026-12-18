@@ -591,3 +591,64 @@ document.getElementById('sysErase').addEventListener('click', () => {
   sysAction('erase', 'Last chance: erase the settings now?',
     'Erased. The board keeps running until its next restart, then opens the serial setup menu.');
 });
+
+// Firmware update from the page: the same POST /ota as curl, authorized by the admin's login session. The board
+// checks the image (esp_ota_end) and restarts into it; rollback brings back the old one if it does not come up.
+const fwFile = document.getElementById('fwFile');
+const fwUpload = document.getElementById('fwUpload');
+const fwProgress = document.getElementById('fwProgress');
+const fwInfo = document.getElementById('fwInfo');
+fwFile.addEventListener('change', () => {
+  fwUpload.disabled = !fwFile.files.length;
+  fwInfo.textContent = '';
+});
+async function fwWaitForBoard() {
+  // The board restarts and Wi-Fi reconnects: reload the page once it answers again
+  await new Promise((done) => setTimeout(done, 8000));
+  for (let i = 0; i < 60; ++i) {
+    try {
+      const res = await fetch('/', { cache: 'no-store' });
+      if (res.ok) { location.reload(); return; }
+    } catch (err) { /* still restarting */ }
+    await new Promise((done) => setTimeout(done, 2000));
+  }
+  fwInfo.textContent = 'The board did not answer after the update. Reload the page, or check the serial console.';
+}
+fwUpload.addEventListener('click', () => {
+  const file = fwFile.files[0];
+  if (!file) return;
+  if (!confirm(`Write ${file.name} (${Math.round(file.size / 1024)} KB) to the board and restart it? ` +
+               'Transmitting stops; the settings are kept.')) return;
+  fwUpload.disabled = fwFile.disabled = true;
+  fwProgress.hidden = false;
+  fwProgress.value = 0;
+  fwInfo.textContent = 'Uploading…';
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/ota');
+  xhr.setRequestHeader('X-Requested-With', 'ftx1');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.addEventListener('progress', (e) => {
+    if (!e.lengthComputable) return;
+    fwProgress.value = e.loaded / e.total;
+    fwInfo.textContent = e.loaded < e.total ? `Uploading… ${Math.round(100 * e.loaded / e.total)} %`
+                                            : 'Checking and writing the image…';
+  });
+  const failed = (text) => {
+    fwInfo.textContent = text;
+    fwProgress.hidden = true;
+    fwUpload.disabled = fwFile.disabled = false;
+  };
+  xhr.addEventListener('load', () => {
+    if (xhr.status === 200) {
+      fwProgress.value = 1;
+      fwInfo.textContent = 'Update OK. The board restarts; this page reloads when it is back.';
+      fwWaitForBoard();
+    } else if (xhr.status === 400) {
+      failed('Not a valid firmware image for this board: nothing was changed.');
+    } else {
+      failed((xhr.responseText || '').trim() || 'HTTP ' + xhr.status);
+    }
+  });
+  xhr.addEventListener('error', () => failed('The connection broke during the upload: nothing was changed. Try again.'));
+  xhr.send(file);
+});
