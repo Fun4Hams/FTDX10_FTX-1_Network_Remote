@@ -21,6 +21,7 @@
 #include "esp_check.h"
 #include "esp_https_server.h"
 #include "https_identity.h"
+#include "tls_gate.h"
 #include "adpcm.h"
 #include "opus_stream.h"
 #include "rx_ring.h"
@@ -69,6 +70,8 @@
 #include "board_log.h"
 #include "reset_info.h"
 #include "mbedtls/platform_util.h"
+#include "acc_web.h"
+#include "conn_list.h"
 #include "nvs.h"
 #include "web_server.h"
 #include "wavelog.h"
@@ -146,6 +149,7 @@ typedef struct {
     uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise the radio's channels
     bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
     bool opus;                  // ?codec=opus: 20 ms Opus packets (opus_packet.h), about 1/20 of 16 kHz PCM
+    uint32_t conn;              // its entry in the Clients list (Settings -> Clients)
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
@@ -901,6 +905,8 @@ static void listener_task(void *arg)
              httpd_req_to_sockfd(req), (unsigned long)l->st.chunks, (unsigned long)(usb_in_dhz / 10),
              (unsigned long)(usb_in_dhz % 10), (unsigned long)usb_audio_bus_resets(),
              (unsigned)uxTaskGetStackHighWaterMark(NULL));
+
+    conn_list_remove(ctx->conn);
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
     hub_leave(l);
@@ -1170,6 +1176,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         return httpd_resp_send_500(req);
     }
     l->req = async_req;
+    l->ctx.conn = conn_list_add(CONN_AUDIO, httpd_req_to_sockfd(async_req));
     l->st = (listener_stats_t) {.active = true, .id = ++s_st_starts, .rate = l->ctx.out_rate,
                                 .channels = l->ctx.out_channels, .started_us = esp_timer_get_time(),
                                 .buf_ms = s_hub.ring_ms};
@@ -1180,6 +1187,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     if (xTaskCreatePinnedToCoreWithCaps(listener_task, "stream", LISTENER_STACK, l, 5, NULL, WEB_CORE,
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         l->st.active = false;
+        conn_list_remove(l->ctx.conn);
         httpd_req_async_handler_complete(async_req);
         hub_leave(l);
         listener_free(l);
@@ -1348,6 +1356,38 @@ static void int_low_start(void)
     if (esp_timer_create(&args, &timer) == ESP_OK) esp_timer_start_periodic(timer, 100 * 1000);
 }
 
+// Who the failed TLS handshakes come from (owner, 2026-12-22: 460 in 8 minutes, and the TX connection's messages
+// reached the board 15 s late). Each one can hold the single httpd task up to tls_handshake_timeout_ms. Written
+// and read only in the httpd task (the user callback and /status), so no lock.
+#define TLS_ERR_PEERS 4
+static struct { uint32_t ip; uint32_t count; int64_t last_us; } s_tls_err_peers[TLS_ERR_PEERS];
+
+static void note_tls_error_peer(esp_tls_t *tls)
+{
+    int fd = -1;
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    if (!tls || esp_tls_get_conn_sockfd(tls, &fd) != ESP_OK || fd < 0 ||
+        getpeername(fd, (struct sockaddr *)&addr, &len) != 0) return;
+    uint32_t ip = 0;
+    if (addr.ss_family == AF_INET) {
+        ip = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+    } else if (addr.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)&addr;
+        memcpy(&ip, &a6->sin6_addr.s6_addr[12], sizeof(ip));   // an IPv4-mapped address
+    }
+    // Its own entry, else an empty one, else the one with the fewest errors
+    int slot = 0;
+    for (int i = 0; i < TLS_ERR_PEERS; ++i) {
+        if (s_tls_err_peers[i].ip == ip && s_tls_err_peers[i].count) { slot = i; break; }
+        if (!s_tls_err_peers[i].count || s_tls_err_peers[i].count < s_tls_err_peers[slot].count) slot = i;
+    }
+    if (s_tls_err_peers[slot].ip != ip) s_tls_err_peers[slot].count = 0;
+    s_tls_err_peers[slot].ip = ip;
+    ++s_tls_err_peers[slot].count;
+    s_tls_err_peers[slot].last_us = esp_timer_get_time();
+}
+
 static void count_tls_events(esp_https_server_user_cb_arg_t *event)
 {
     switch (event->user_cb_state) {
@@ -1359,6 +1399,7 @@ static void count_tls_events(esp_https_server_user_cb_arg_t *event)
         break;
     case HTTPD_SSL_USER_CB_SESS_ERROR:
         atomic_fetch_add(&s_tls_handshake_errors, 1);
+        note_tls_error_peer(event->tls);
         break;
     default:
         break;
@@ -1391,7 +1432,8 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 96 + 48 + 80 + 32 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704 + 240)   // ... + stuck_ends, dram_*, tci, restart
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704 + 240 + \
+                           TX_STOP_HISTORY * 128 + 20 + TLS_ERR_PEERS * 56 + 24)   // ... + stuck_ends, dram_*, tci, restart, tx stops, tls_err_peers, tls_silent
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1474,12 +1516,23 @@ static esp_err_t status_handler(httpd_req_t *req)
                          (unsigned long)ev[i].int_free, (unsigned long)ev[i].int_min);
             }
         }
+        // Where the failed TLS handshakes come from: up to TLS_ERR_PEERS addresses, with how long ago the last one was
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"tls_err_peers\":[");
+        for (int i = 0, first = 1; i < TLS_ERR_PEERS && n < STATUS_JSON_BYTES; ++i) {
+            if (!s_tls_err_peers[i].count) continue;
+            const uint8_t *b = (const uint8_t *)&s_tls_err_peers[i].ip;
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, "%s{\"ip\":\"%u.%u.%u.%u\",\"n\":%lu,\"ago_s\":%lu}",
+                          first ? "" : ",", b[0], b[1], b[2], b[3], (unsigned long)s_tls_err_peers[i].count,
+                          (unsigned long)((esp_timer_get_time() - s_tls_err_peers[i].last_us) / 1000000));
+            first = 0;
+        }
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, "]");
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"dram_free\":%lu,\"dram_min\":%lu,\"rssi\":%d,\"ssid\":\"%s\",\"wifi_ch\":%u,\"bssid\":\"%s\",\"ip\":\"%s\",\"eth_ip\":\"%s\","
-                      "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
+                      "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,\"tls_silent\":%lu,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
                       "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s,"
@@ -1502,6 +1555,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)heap_caps_get_minimum_free_size(DRAM_MAIN_CAPS),
                       rssi, ssid, have_ap ? (unsigned)ap.primary : 0u, bssid, ip, eth_ip,
                       atomic_load(&s_tls_opened), atomic_load(&s_tls_closed), atomic_load(&s_tls_handshake_errors),
+                      (unsigned long)tls_gate_silent_total(),
                       ls.active ? "true" : "false",
                       (unsigned long)s_st_starts, (unsigned long)ls.chunks,
                       (unsigned long)s_st_usb_timeouts, (unsigned long)ls.slow_sends,
@@ -1633,13 +1687,32 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"stopping\":%s,\"rx_confirmed\":%s,\"off_attempts\":%u,\"off_error\":%d,"
                       "\"audio_rate\":%u,\"underruns\":%u,\"written_bytes\":%u,"
                       "\"completed_bytes\":%u,\"completed_packets\":%u,\"failed_packets\":%u,\"pcm_peak\":%u,\"submit_error\":%d,"
-                      "\"swr\":%s,\"swr_raw\":%u,\"po\":%s,\"po_raw\":%u}}",
+                      "\"swr\":%s,\"swr_raw\":%u,\"po\":%s,\"po_raw\":%u,\"stops\":[]}}",
                       phase, (unsigned long)tx.owner, tx.left_s, tx_reason(&tx, reason),
                       tx.stopping ? "true" : "false", tx.rx_confirmed ? "true" : "false", tx.off_attempts, tx.off_error,
                       audio.audio_rate, audio.underruns, audio.written_bytes,
                       transfers.completed_bytes, transfers.completed_packets, transfers.failed_packets,
                       transfers.pcm_peak, transfers.submit_error,
                       swr, tx.swr_raw, po, tx.po_raw);
+        // The last transmissions the board stopped (not a normal release): what stopped them, newest first
+        tx_stop_t stops[TX_STOP_HISTORY];
+        const size_t count = tx_stop_history(stops);
+        const int64_t now = esp_timer_get_time();
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n -= 3;   // back over "]}}"
+        for (size_t i = 0; i < count && n > 0 && (size_t)n < STATUS_JSON_BYTES; ++i) {
+            static const char *const kinds[] = {"voice", "tone", "cw", "ft8"};
+            const tx_stop_t *e = &stops[i];
+            const char *kind = kinds[e->kind == 'v' ? 0 : e->kind == 't' ? 1 : e->kind == 'c' ? 2 : 3];
+            char reason_json[2 * TX_STOP_REASON_LEN], stop_swr[12];
+            json_escape(e->reason, reason_json, sizeof(reason_json));
+            if (e->swr) snprintf(stop_swr, sizeof(stop_swr), "%u.%02u", e->swr / 100, e->swr % 100);
+            else strcpy(stop_swr, "null");
+            n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                          "%s{\"ago_s\":%lld,\"on_ms\":%lu,\"kind\":\"%s\",\"reason\":\"%s\",\"swr\":%s}",
+                          i ? "," : "", (long long)((now - e->at_us) / 1000000), (unsigned long)e->on_ms, kind,
+                          reason_json, stop_swr);
+        }
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "]}}");
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const cat_write_stats_t cat = cat_get_write_stats();
@@ -2070,14 +2143,40 @@ typedef struct {
     uint32_t owner;      // 0 until the page asks for TX (tx_auth: the user's TX right, remote TX on)
     uint32_t user_id;    // the logged-in user who opened the socket (handshake)
     uint32_t user_gen;
+    uint32_t conn;       // its entry in the Clients list, once TX is authorized
+    // How late the page's messages arrive (board ms minus the page's "at"): the lowest lag of this and the last
+    // window is the link's normal delay, so a message held back by a stalled link shows as lag above it
+    int64_t lag_min, lag_prev, lag_window_ms;
 } tx_ws_session_t;
+
+#define TX_LATE_MS        1000    // a PTT press arriving later than this is not keyed (owner, 2026-12-22)
+#define TX_LAG_WINDOW_MS  30000   // the normal delay is followed in windows, for the two clocks' drift
+
+/** How much later than the link's normal delay this message arrived (0 for the first one) */
+static int64_t tx_message_late_ms(tx_ws_session_t *s, int64_t at)
+{
+    const int64_t now = esp_timer_get_time() / 1000;
+    const int64_t lag = now - at;
+    if (!s->lag_window_ms) {
+        s->lag_min = s->lag_prev = lag;
+        s->lag_window_ms = now;
+        return 0;
+    }
+    if (now - s->lag_window_ms >= TX_LAG_WINDOW_MS) {
+        if (s->lag_min != INT64_MAX) s->lag_prev = s->lag_min;   // a window with no message keeps the last one
+        s->lag_min = INT64_MAX;
+        s->lag_window_ms = now;
+    }
+    if (lag < s->lag_min) s->lag_min = lag;
+    return lag - (s->lag_min < s->lag_prev ? s->lag_min : s->lag_prev);
+}
 
 typedef struct {
     char type[12];
     char message[FT8_TX_TEXT_SIZE];
-    int64_t offset;
+    int64_t offset, at;   // at: the page's own clock (ms) when it sent the message
     unsigned hz, rtt, watts;
-    bool on, odd;
+    bool on, odd, has_at;
     tx_tone_t tone;
     int dbfs;
 } tx_ws_message_t;
@@ -2089,7 +2188,7 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         return false;
     }
     enum { TYPE = 1, ON = 4, TONE = 8, DBFS = 16,
-           MESSAGE = 32, HZ = 64, ODD = 128, OFFSET = 256, RTT = 512, WATTS = 1024 };
+           MESSAGE = 32, HZ = 64, ODD = 128, OFFSET = 256, RTT = 512, WATTS = 1024, AT = 2048 };
     msg->dbfs = TX_TONE_DEFAULT_DBFS;
     unsigned fields = 0;
     for (;;) {
@@ -2144,6 +2243,13 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
             if (field == HZ) msg->hz = (unsigned)value;
             else if (field == RTT) msg->rtt = (unsigned)value;
             else msg->offset = value;
+        } else if (strcmp(key, "at") == 0) {
+            field = AT;
+            char token[20], *end;
+            if (!parse_token(&p, token, sizeof(token)) || token[0] < '0' || token[0] > '9') return false;
+            msg->at = strtoll(token, &end, 10);
+            if (*end) return false;
+            msg->has_at = true;
         } else if (strcmp(key, "w") == 0) {
             field = WATTS;
             char token[8], *end;
@@ -2186,20 +2292,22 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         }
     }
     skip_ws(&p);
-    return *p == '\0' && ((fields == TYPE && strcmp(msg->type, "tx_auth") == 0) ||
-                          ((fields & ~(TONE | DBFS)) == (TYPE | ON) &&
-                           (!(fields & (TONE | DBFS)) || (msg->on && (fields & TONE))) && strcmp(msg->type, "ptt") == 0) ||
-                          ((fields & ~DBFS) == (TYPE | MESSAGE | HZ | ODD) && strcmp(msg->type, "ft8_arm") == 0) ||
-                          (fields == (TYPE | DBFS) && strcmp(msg->type, "ft8_level") == 0) ||
-                          (fields == (TYPE | WATTS) && strcmp(msg->type, "power") == 0) ||
-                          (fields == (TYPE | OFFSET | RTT) && strcmp(msg->type, "ft8_clock") == 0) ||
-                          (fields == TYPE && (strcmp(msg->type, "hb") == 0 || strcmp(msg->type, "status") == 0 ||
+    const unsigned f = fields & ~AT;   // any message may carry the page's send time
+    return *p == '\0' && ((f == TYPE && strcmp(msg->type, "tx_auth") == 0) ||
+                          ((f & ~(TONE | DBFS)) == (TYPE | ON) &&
+                           (!(f & (TONE | DBFS)) || (msg->on && (f & TONE))) && strcmp(msg->type, "ptt") == 0) ||
+                          ((f & ~DBFS) == (TYPE | MESSAGE | HZ | ODD) && strcmp(msg->type, "ft8_arm") == 0) ||
+                          (f == (TYPE | DBFS) && strcmp(msg->type, "ft8_level") == 0) ||
+                          (f == (TYPE | WATTS) && strcmp(msg->type, "power") == 0) ||
+                          (f == (TYPE | OFFSET | RTT) && strcmp(msg->type, "ft8_clock") == 0) ||
+                          (f == TYPE && (strcmp(msg->type, "hb") == 0 || strcmp(msg->type, "status") == 0 ||
                                               strcmp(msg->type, "ft8_ping") == 0 || strcmp(msg->type, "ft8_halt") == 0)));
 }
 
 static void free_tx_session(void *ctx)
 {
     tx_ws_session_t *session = ctx;
+    conn_list_remove(session->conn);
     if (session->owner) {
         ft8_tx_halt(session->owner, "Client disconnected");
         tx_release(session->owner, "Client disconnected");
@@ -2242,7 +2350,7 @@ static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session
                            "\"alc_raw\":%u,\"alc_valid\":%s, "
                            "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\","
                            "\"cw\":%s,\"cw_line\":\"%s\",\"cw_delay_ms\":%u,\"cw_late\":%u,\"cw_queued\":%u,"
-                           "\"cw_port\":%s,\"cw_port_why\":\"%s\",\"cw_menu\":\"%s\",\"bk_in\":%d}",
+                           "\"cw_port\":%s,\"cw_port_why\":\"%s\",\"cw_menu\":\"%s\",\"bk_in\":%d,\"fsk_menu\":\"%s\"}",
                            phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
                            state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
                            usb_audio_rx_paused() ? "true" : "false", tx_vfo,
@@ -2252,7 +2360,8 @@ static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session
                            ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
                            ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock,
                            cw.open ? "true" : "false", cw.line, cw.delay_ms, cw.late, cw.queued,
-                           cat.cw_port ? "true" : "false", cat.cw_port_why, cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in);
+                           cat.cw_port ? "true" : "false", cat.cw_port_why, cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in,
+                           cat.fsk_line == 0 ? "SHIFT" : cat.fsk_line > 0 ? cw_menu[cat.fsk_line] : "");
     if (n < 0 || (size_t)n >= sizeof(json)) {
         return ESP_FAIL;
     }
@@ -2271,6 +2380,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
     _Static_assert(sizeof(input) >= CW_FRAME_MAX_BYTES, "a CW keyer frame fits the input buffer");
+    _Static_assert(CW_FRAME_MAX_BYTES >= CW_TEXT_HEADER + CW_TEXT_MAX, "a radio keyer frame passes the size check");
     if (frame.type == HTTPD_WS_TYPE_BINARY) {
         if (!session || !frame.final || frame.len == 0 ||
             (!tx_voice_packet_size_valid(frame.len) && frame.len > CW_FRAME_MAX_BYTES)) return ESP_FAIL;
@@ -2280,6 +2390,11 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
             // CW keyer elements: refusals go back in the TX status, the connection stays
             const char *refusal = cw_key_submit(session->owner, input, frame.len);
             if (!refusal && !(input[1] & CW_FLAG_FIRST)) return ESP_OK;   // one status per burst start
+            return send_tx_status(req, session, refusal ? refusal : "");
+        }
+        if (input[0] == CW_TEXT_FRAME_TYPE) {
+            // Radio keyer text: one status per piece (pieces are few and slow)
+            const char *refusal = cw_key_submit_text(session->owner, input, frame.len);
             return send_tx_status(req, session, refusal ? refusal : "");
         }
         if (!tx_voice_packet_size_valid(frame.len) || !tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;
@@ -2304,6 +2419,9 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
     const char *error = "";
+    // A link that stalled delivers its held messages at once: a PTT press among them is long over
+    const int64_t late_ms = session && msg.has_at ? tx_message_late_ms(session, msg.at) : 0;
+    char late_error[48];
     if (strcmp(msg.type, "tx_auth") == 0) {
         if (session) {
             return ESP_FAIL;  // authenticate once per connection
@@ -2319,6 +2437,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                 ++next_owner;
             }
             session->owner = next_owner;
+            session->conn = conn_list_add(CONN_TX, httpd_req_to_sockfd(req));
             // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
             tcp_nodelay(req);
             ESP_LOGI(TAG, "TX WebSocket authorized");
@@ -2357,6 +2476,11 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     } else if (!msg.on) {
         ft8_tx_halt(session->owner, "FT8 halted");
         tx_release(session->owner, "PTT released");
+    } else if (late_ms > TX_LATE_MS) {
+        snprintf(late_error, sizeof(late_error), "PTT arrived %d.%d s late: not keyed",
+                 (int)(late_ms / 1000), (int)(late_ms % 1000 / 100));
+        ESP_LOGW(TAG, "%s", late_error);
+        error = late_error;
     } else if (!tx_acquire(session->owner)) {
         error = "TX busy or unavailable";
     } else if (!tx_key_tone(session->owner, msg.tone, msg.dbfs)) {
@@ -3370,6 +3494,74 @@ static esp_err_t syscmd_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, out);
 }
 
+// ---- /clients: who is connected (Settings -> Clients), and disconnecting one ------------------------------
+#define CLIENTS_JSON_BYTES 2560   // 20 connections, 6 pages, 4 blocks and 4 ACC page viewers fit with room to spare
+
+static esp_err_t clients_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) {
+        return ESP_OK;
+    }
+    char you[16], extra[256];
+    conn_list_peer(httpd_req_to_sockfd(req), you);
+    acc_web_clients_json(extra, sizeof(extra));
+    char *json = malloc(CLIENTS_JSON_BYTES);
+    if (!json) return httpd_resp_send_500(req);
+    const size_t n = conn_list_json(you, extra, json, CLIENTS_JSON_BYTES);
+    const esp_err_t err = send_json(req, json, n ? (int)n : -1, CLIENTS_JSON_BYTES);
+    free(json);
+    return err;
+}
+
+/** {"id":N} one connection, {"ip":"a.b.c.d"} every web connection from that address (audio, TX, scope),
+ *  {"acc":fd} an ACC Scope page viewer: a program or page may connect again at once. {"ip":"a.b.c.d","block":60}
+ *  also refuses the page to that address for a minute (not to oneself); {"unblock":"a.b.c.d"} lifts it. */
+static esp_err_t clients_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) {
+        return ESP_OK;
+    }
+    char body[64], ip[16], who[16];
+    unsigned long id = 0;
+    int fd = -1, end = 0;
+    unsigned closed = 0, secs = 0;
+    struct in_addr addr;
+    conn_list_peer(httpd_req_to_sockfd(req), who);
+    if (!read_body(req, body, sizeof(body))) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad request");
+    }
+    if (sscanf(body, " { \"id\" : %10lu } %n", &id, &end) == 1 && body[end] == '\0' && id > 0 && id <= UINT32_MAX) {
+        closed = conn_list_kick((uint32_t)id) ? 1 : 0;
+        ESP_LOGI(TAG, "Clients: %s disconnected connection %lu (%s)", who, id, closed ? "done" : "not found");
+    } else if (sscanf(body, " { \"ip\" : \"%15[0-9.]\" } %n", ip, &end) == 1 && body[end] == '\0' &&
+               inet_pton(AF_INET, ip, &addr) == 1) {
+        closed = conn_list_kick_ip(ip);
+        ESP_LOGI(TAG, "Clients: %s disconnected %u web connection(s) of %s", who, closed, ip);
+    } else if (sscanf(body, " { \"ip\" : \"%15[0-9.]\" , \"block\" : %3u } %n", ip, &secs, &end) == 2 &&
+               body[end] == '\0' && inet_pton(AF_INET, ip, &addr) == 1 && secs == CONN_BLOCK_S) {
+        if (strcmp(ip, who) == 0) {   // the page would lock itself out
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Not your own address");
+        }
+        conn_list_block(ip, secs);
+        closed = conn_list_kick_ip(ip);
+        ESP_LOGI(TAG, "Clients: %s blocked %s for %u s (%u web connection(s) closed)", who, ip, secs, closed);
+        closed = 1;   // the block itself is the action, even with nothing open
+    } else if (sscanf(body, " { \"unblock\" : \"%15[0-9.]\" } %n", ip, &end) == 1 && body[end] == '\0' &&
+               inet_pton(AF_INET, ip, &addr) == 1) {
+        conn_list_block(ip, 0);
+        ESP_LOGI(TAG, "Clients: %s lifted the block of %s", who, ip);
+        closed = 1;
+    } else if (sscanf(body, " { \"acc\" : %4d } %n", &fd, &end) == 1 && body[end] == '\0' && fd >= 0) {
+        closed = acc_web_kick(fd) ? 1 : 0;
+        ESP_LOGI(TAG, "Clients: %s disconnected an ACC Scope page viewer (%s)", who, closed ? "done" : "not found");
+    } else {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad request");
+    }
+    char json[32];
+    const int n = snprintf(json, sizeof(json), "{\"closed\":%u}", closed);
+    return send_json(req, json, n, sizeof(json));
+}
+
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, USER_ROLE_ADMIN, true)) {
@@ -3403,6 +3595,7 @@ typedef struct {
     httpd_req_t *req;
     uint32_t min_interval_ms;
     int64_t requested_ms;
+    uint32_t conn;      // its entry in the Clients list
 } scope_ctx_t;
 
 static void put_scope_header(uint8_t *h, const acc_scope_row_t *r, uint16_t points)
@@ -3461,6 +3654,7 @@ static void scope_task(void *arg)
     free(row);
     free(rec);
     ESP_LOGI(TAG, "Scope ended (%s), fd=%d", esp_err_to_name(err), httpd_req_to_sockfd(req));
+    conn_list_remove(sc->conn);
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
     free(sc);
@@ -3496,11 +3690,13 @@ static esp_err_t scope_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     sc->req = async_req;
+    sc->conn = conn_list_add(CONN_SCOPE, httpd_req_to_sockfd(async_req));
     sc->requested_ms = esp_timer_get_time() / 1000;
     ESP_LOGI(TAG, "Scope requested, fd=%d", httpd_req_to_sockfd(req));
     sc->min_interval_ms = 1000 / fps - 5;      // a little slack, so 25 fps really gets every frame
     // Core 1 with the web server; TLS record encryption runs in this task, hence the stack
     if (xTaskCreatePinnedToCore(scope_task, "scope", 6144, sc, 5, NULL, WEB_CORE) != pdPASS) {
+        conn_list_remove(sc->conn);
         httpd_req_async_handler_complete(async_req);
         free(sc);
         atomic_fetch_sub(&s_scope_clients, 1);
@@ -3659,9 +3855,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below (33), /ota, the 6 of web_auth (login, logout, me, users), the 4 of Wavelog and one spare;
-    // a route over the limit is not registered and the server does not start
-    config.httpd.max_uri_handlers = 45;
+    // The routes below (35, with the 2 of Settings -> Clients), /ota, the 6 of web_auth (login, logout, me, users),
+    // the 4 of Wavelog and one spare; a route over the limit is not registered and the server does not start
+    config.httpd.max_uri_handlers = 47;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3689,6 +3885,8 @@ esp_err_t web_server_start(void)
         {.uri = "/sm",         .method = HTTP_GET,  .handler = sm_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
+        {.uri = "/clients",    .method = HTTP_GET,  .handler = clients_get_handler},
+        {.uri = "/clients",    .method = HTTP_POST, .handler = clients_post_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
         {.uri = "/wificfg",    .method = HTTP_GET,  .handler = wificfg_get_handler},

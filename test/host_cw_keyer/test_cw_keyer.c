@@ -114,6 +114,114 @@ int main(void)
     for (unsigned i = 0; i < CW_FRAME_MAX_ELEMS; i++) ms[i] = (CW_QUEUE_MAX + i) * 120;
     assert(add(0, 5, ms, md, 1, T, D) == CW_ERR_FULL && q.count == CW_QUEUE_MAX);
 
+    // Radio keyer text frames (type 6)
+    cw_text_frame_t tf;
+    const uint8_t t1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST, 5, 22, 6, 'C', 'Q', ' ', 'D', 'E', '/'};
+    assert(cw_text_parse(t1, sizeof(t1), &tf) == CW_OK && tf.memory == 5 && tf.wpm == 22 && !strcmp(tf.text, "CQ DE/"));
+    assert(cw_text_parse(t1, sizeof(t1) - 1, &tf) == CW_ERR_FRAME);            // length
+    uint8_t t2[sizeof(t1)];
+    memcpy(t2, t1, sizeof(t1)); t2[2] = 0; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);   // memory 0
+    memcpy(t2, t1, sizeof(t1)); t2[2] = 6; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);
+    memcpy(t2, t1, sizeof(t1)); t2[3] = 3; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);   // 4-60 WPM
+    memcpy(t2, t1, sizeof(t1)); t2[3] = 61; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);
+    memcpy(t2, t1, sizeof(t1)); t2[5] = 'c'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // uppercase only
+    memcpy(t2, t1, sizeof(t1)); t2[6] = '}'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // the KM terminator
+    memcpy(t2, t1, sizeof(t1)); t2[7] = ';'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // the CAT terminator
+    memcpy(t2, t1, sizeof(t1)); t2[1] = 0x08; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME); // unknown flag
+    const uint8_t blank[] = {CW_TEXT_FRAME_TYPE, 0, 1, 20, 2, ' ', ' '};
+    assert(cw_text_parse(blank, sizeof(blank), &tf) == CW_ERR_FRAME);           // nothing to play
+    const uint8_t stop[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP, 0, 0, 0};
+    assert(cw_text_parse(stop, sizeof(stop), &tf) == CW_OK && (tf.flags & CW_FLAG_STOP) && tf.text[0] == 0);
+    const uint8_t stop_text[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP, 1, 20, 1, 'E'};
+    assert(cw_text_parse(stop_text, sizeof(stop_text), &tf) == CW_ERR_FRAME);
+    uint8_t big[CW_TEXT_HEADER + CW_TEXT_MAX + 1] = {CW_TEXT_FRAME_TYPE, 0, 1, 20, CW_TEXT_MAX};
+    memset(big + CW_TEXT_HEADER, 'E', CW_TEXT_MAX + 1);
+    assert(cw_text_parse(big, CW_TEXT_HEADER + CW_TEXT_MAX, &tf) == CW_OK && strlen(tf.text) == CW_TEXT_MAX);
+    big[4] = CW_TEXT_MAX + 1;
+    assert(cw_text_parse(big, sizeof(big), &tf) == CW_ERR_FRAME);
+    // Durations: PARIS plus its word space is 50 dots, a dot 1200 / WPM ms
+    assert(cw_text_ms("PARIS PARIS", 20) == (50 + 43) * 60);
+    assert(cw_text_ms("E", 12) == 100 && cw_text_ms("T", 12) == 300 && cw_text_ms("EE", 12) == 500);
+    assert(cw_text_ms("E E", 12) == 900 && cw_text_ms("E  E", 12) == 900 && cw_text_ms("E ", 12) == 500 && cw_text_ms("", 20) == 0 && cw_text_ms("E", 0) == 0);
+
+    // RTTY text frames: CW_FLAG_RTTY, no speed, the Baudot characters
+    const uint8_t r1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST | CW_FLAG_RTTY, 2, 0, 9, 'C', 'Q', ' ', '5', '9', '9', ' ', '(', ')'};
+    assert(cw_text_parse(r1, sizeof(r1), &tf) == CW_OK && (tf.flags & CW_FLAG_RTTY) && !strcmp(tf.text, "CQ 599 ()"));
+    uint8_t r2[sizeof(r1)];
+    memcpy(r2, r1, sizeof(r1)); r2[3] = 22; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);   // no WPM
+    memcpy(r2, r1, sizeof(r1)); r2[5] = '='; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);  // CCITT only
+    memcpy(r2, r1, sizeof(r1)); r2[5] = '+'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[5] = ';'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[5] = 'q'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[2] = 6; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    const uint8_t rcw[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST, 2, 20, 1, ':'};
+    assert(cw_text_parse(rcw, sizeof(rcw), &tf) == CW_ERR_FRAME);                // ':' is RTTY only
+    const uint8_t rstop[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP | CW_FLAG_RTTY, 0, 0, 0};
+    assert(cw_text_parse(rstop, sizeof(rstop), &tf) == CW_OK);
+    // 165 ms a character, the shifts, and 4 more (CR LF and shifts the encoder adds)
+    assert(rtty_text_ms("CQ") == (2 + 4) * 165);
+    assert(rtty_text_ms("CQ 599") == (6 + 1 + 4) * 165);                       // FIGS before 5
+    assert(rtty_text_ms("599 K") == (5 + 2 + 4) * 165);                        // FIGS, then LTRS before K
+    assert(rtty_text_ms("") == 4 * 165 && rtty_text_ms(NULL) == 0);
+
+    // RTTY FSK frames: the lines byte instead of the memory (shift and PTT, RTS / DTR, different)
+    const uint8_t f1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST | CW_FLAG_RTTY | CW_FLAG_FSK,
+                          CW_LINE_DTR | (CW_LINE_RTS << 2), 0, 2, 'C', 'Q'};
+    assert(cw_text_parse(f1, sizeof(f1), &tf) == CW_OK && (tf.flags & CW_FLAG_FSK) && tf.memory == 0x06);
+    uint8_t fbad[sizeof(f1)];
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[2] = CW_LINE_DTR | (CW_LINE_DTR << 2);
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // shift and PTT on one line
+    fbad[2] = CW_LINE_DTR;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // no PTT line
+    fbad[2] = 0x16;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // stray bits
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[1] = CW_FLAG_FIRST | CW_FLAG_FSK;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // FSK is RTTY
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[3] = 22;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // no speed
+
+    // The elements decode back to the Baudot codes, shifts included, 165 ms a character
+    {
+        rtty_fsk_state_t st = {-1};
+        cw_elem_t e[RTTY_FSK_ELEMS_MAX];
+        uint32_t end = 0;
+        unsigned n = rtty_fsk_elems("CQ 5", true, &st, 100, e, RTTY_FSK_ELEMS_MAX, &end);
+        const unsigned want[] = {0x1f, 0x08, 0x02, 0x0e, 0x17, 0x04, 0x1b, 0x10};
+        const unsigned nch = sizeof(want) / sizeof(want[0]);
+        assert(n > 0 && end == 100 + nch * RTTY_CHAR_MS && st.figures == 1);
+        assert(rtty_fsk_ms("CQ 5", true, (rtty_fsk_state_t){-1}) == nch * RTTY_CHAR_MS);
+        for (unsigned i = 1; i < n; ++i) assert(e[i].start_ms >= e[i - 1].start_ms + e[i - 1].down_ms + RTTY_BIT_MS);
+        for (unsigned ch = 0; ch < nch; ++ch) {
+            const uint32_t t0 = 100 + ch * RTTY_CHAR_MS;
+            unsigned code = 0;
+            bool start_space = false;
+            for (int bit = 0; bit < 7; ++bit) {
+                const uint32_t mid = t0 + (uint32_t)bit * RTTY_BIT_MS + RTTY_BIT_MS / 2;
+                bool space = false;
+                for (unsigned i = 0; i < n; ++i) space |= mid >= e[i].start_ms && mid < e[i].start_ms + e[i].down_ms;
+                if (bit == 0) start_space = space;
+                else if (bit <= 5) code |= (space ? 0u : 1u) << (bit - 1);
+                else assert(!space);                                               // stop bit: mark
+            }
+            assert(start_space && code == want[ch]);
+        }
+        // The next piece goes on from figures: LTRS before K; after a space a figure says FIGS again
+        n = rtty_fsk_elems("K", false, &st, 0, e, RTTY_FSK_ELEMS_MAX, &end);
+        assert(n > 0 && end == 2 * RTTY_CHAR_MS && st.figures == 0);
+        st.figures = 1;
+        assert(rtty_fsk_ms("5 5", false, st) == 4 * RTTY_CHAR_MS);                  // 5, space, FIGS, 5
+        st.figures = 0;
+        assert(rtty_fsk_ms("5 5", false, st) == 5 * RTTY_CHAR_MS);                  // FIGS first too
+        assert(rtty_fsk_elems("CQ CQ CQ", true, &st, 0, e, 3, &end) == 0);          // does not fit
+        // 50 characters of the worst kind fit in one piece's elements
+        st.figures = -1;
+        assert(rtty_fsk_elems("T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5", true, &st, 0, e,
+                              RTTY_FSK_ELEMS_MAX, &end) > 0);
+    }
+
     puts("CW keyer frames and timeline: all checks passed");
     return 0;
 }

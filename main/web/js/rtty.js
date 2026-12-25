@@ -8,11 +8,12 @@
 var rttyReady = false;   // var: smPoll may run before this part of the script
 const RTTY_PREFS_KEY = 'ftx1.rtty';
 const RTTY_SHIFT = 170;
-const rttySettings = { on: [false, false], stream: 'normal', mark: 2125, rev: false, rig: true };
+const rttySettings = { on: [false, false], stream: 'fast', mark: 2125, rev: false, rig: true };
 try {
   const saved = JSON.parse(localStorage.getItem(RTTY_PREFS_KEY) || '{}');
   if (Array.isArray(saved.on)) rttySettings.on = [saved.on[0] === true, saved.on[1] === true];
-  if (['fast', 'normal', 'precise'].includes(saved.stream)) rttySettings.stream = saved.stream;
+  // Precise (12 s windows of the old model) is Normal now
+  if (['turbo', 'fast', 'normal', 'precise'].includes(saved.stream)) rttySettings.stream = saved.stream === 'precise' ? 'normal' : saved.stream;
   if (saved.mark >= 300 && saved.mark <= 2800) rttySettings.mark = Math.round(saved.mark);
   if (typeof saved.rev === 'boolean') rttySettings.rev = saved.rev;
   if (typeof saved.rig === 'boolean') rttySettings.rig = saved.rig;
@@ -418,7 +419,7 @@ function rttyFeedAudio(channels, rate) {
 }
 
 rttyStreamSel.addEventListener('change', () => {
-  rttySettings.stream = ['fast', 'normal', 'precise'].includes(rttyStreamSel.value) ? rttyStreamSel.value : 'normal';
+  rttySettings.stream = ['turbo', 'fast', 'normal'].includes(rttyStreamSel.value) ? rttyStreamSel.value : 'fast';
   rttySave(); rttyApply();
 });
 rttyMarkInput.addEventListener('change', () => {
@@ -683,7 +684,7 @@ async function hamCallFetchAsset(key) {
   return new TextDecoder('utf-8').decode(buf);
 }
 function hamCallRefreshVisible() {
-  if (typeof cwChans !== 'undefined') cwChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
+  if (typeof cwChans !== 'undefined') cwChans.forEach(cwRender);
   if (typeof rttyChans !== 'undefined') rttyChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
 }
 function hamCallEnsureData() {
@@ -756,9 +757,10 @@ function decFindCalls(text) {
   const sender = explicit && explicit.score >= 4 ? explicit.call : best && best.score >= 4 ? best.call : null;
   return { sender, calls };
 }
-function decRenderConfirmed(el, confirmedText, idx) {
+// from: where the sender score starts in this text, when it is not the decoded text (CW FIX)
+function decRenderConfirmed(el, confirmedText, idx, from) {
   const text = String(confirmedText || '');
-  const scoreStart = Math.max(decCallState[idx].from, text.length - 400);
+  const scoreStart = Math.max(from == null ? decCallState[idx].from : from, text.length - 400);
   const sender = decFindCalls(text.slice(scoreStart)).sender;
   const parts = hamCallSplitText(text, decMyCall(), hamCallData);
   const fragment = document.createDocumentFragment();

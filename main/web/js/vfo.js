@@ -320,8 +320,29 @@ function queueFreqSend(sub, hz) {
   }
 }
 
-async function setFreq(sub, hz) {
+// LOCK by MAIN's frequency (the owner's request, 2026-12-16): on this page only, the dial, wheel, step arrows and
+// clicks on the scope / waterfall no longer move the frequency MAIN's panel tunes. A BAND choice turns the lock off
+// and changes band; SET (direct entry) still works and keeps the lock, even into another band. The radio's own
+// knob and the CAT programs (Log4OM, OmniRig) are not affected.
+const vfoLockBtn = document.getElementById('vfoLockMain');
+let vfoLock = false;
+function vfoLockSet(on) {
+  vfoLock = on;
+  vfoLockBtn.setAttribute('aria-pressed', String(on));
+  vfoLockBtn.classList.toggle('is-on', on);
+}
+vfoLockBtn.addEventListener('click', () => vfoLockSet(!vfoLock));
+function vfoLocked(sub) { return vfoLock && sub === panelB(); }
+function vfoLockRefused() {
+  vfoLockBtn.classList.remove('is-refused');
+  void vfoLockBtn.offsetWidth;   // restart the flash
+  vfoLockBtn.classList.add('is-refused');
+}
+
+// how: 'set' (direct entry) and 'band' (BAND) go through the lock, every other change stops at it
+async function setFreq(sub, hz, how) {
   if (hz <= 0) return;
+  if (vfoLocked(sub) && how !== 'set' && how !== 'band') { vfoLockRefused(); return; }
   queueFreqSend(sub, hz);
 }
 
@@ -409,8 +430,42 @@ function setCwMode(sub) {
   return setMode(sub, hz > 0 && hz < 10000000 ? 'CW-L' : 'CW-U');
 }
 
+// Band memory, as the radio's band stack (Giorgio, 2026-12-23): BAND returns to the frequency and mode last used on
+// that band by that receiver, kept in this browser. The first time on a band, the button's own frequency and mode.
+const BAND_MEM_KEY = 'ftx1.bandmem';
+let bandMem = { main: {}, sub: {} };
+try {
+  const saved = JSON.parse(localStorage.getItem(BAND_MEM_KEY) || '{}');
+  for (const rx of ['main', 'sub']) if (saved[rx] && typeof saved[rx] === 'object') bandMem[rx] = saved[rx];
+} catch (e) {}
+function bandOf(hz) {
+  // BAND_EDGES: the band list's edges (tx.js, later in the same script; this runs only on a BAND choice or page hide)
+  const b = Object.entries(BAND_EDGES).find(([, [lo, hi]]) => hz >= lo && hz <= hi);
+  return b ? b[0] : null;
+}
+// Note where this receiver is now, under its band (nothing outside the amateur bands)
+function bandMemNote(sub) {
+  const hz = sub ? curFreqSub : curFreqMain, band = bandOf(hz);
+  if (!band) return;
+  const mode = (sub ? modeBadgeSub : modeBadgeMain).textContent.trim();
+  const known = [...modeSelectMain.options].some((o) => o.value === mode);
+  bandMem[sub ? 'sub' : 'main'][band] = known ? { hz, mode } : { hz };
+  try { localStorage.setItem(BAND_MEM_KEY, JSON.stringify(bandMem)); } catch (e) {}
+}
+window.addEventListener('pagehide', () => { bandMemNote(false); bandMemNote(true); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { bandMemNote(false); bandMemNote(true); }
+});
+
 async function setBand(sub, freq, mode) {
-  setFreq(sub, freq);
+  if (vfoLocked(sub)) vfoLockSet(false);   // a new band: the lock was for the old frequency
+  bandMemNote(sub);                        // the band being left
+  const band = bandOf(freq), last = band && bandMem[sub ? 'sub' : 'main'][band];
+  if (last && bandOf(last.hz) === band) {
+    freq = last.hz;
+    if (last.mode) mode = last.mode;
+  }
+  setFreq(sub, freq, 'band');
   if (mode) {
     await setMode(sub, mode);
   }

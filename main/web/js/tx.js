@@ -569,7 +569,20 @@ function txPowerApply(d) {
   txPowerVal.textContent = d.tx_power + ' W';
 }
 
+// TX authorized in a browser that does not hear the radio: the audio is off
+// here. Keying stays possible (listening on one device and keying from another is allowed); the page says so.
+function txAudioHint() {
+  const el = document.getElementById('txNoAudio');
+  if (!el) return;
+  let text = '', authorized = false;
+  try { authorized = txAuthenticated; } catch (e) { /* rx.js calls this before tx.js has run */ }
+  if (authorized && !abort) text = 'Audio is off here: press PLAY to hear the radio';
+  el.textContent = text;
+  el.hidden = !text;
+}
+
 function updateTxControls() {
+  txAudioHint();
   const voice = txTone.value === 'voice';
   tuneButton.disabled = !txTuneEnabled || tuneUnsupported || tuneActive || txHeld || txKeyed || txStopping;
   ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
@@ -819,6 +832,42 @@ function muteReceptionForTx(muted) {
   bgAudio.muted = muted;
 }
 
+// The Hold to talk button counts down the TX time limit while our voice PTT is keyed, and after a stop the
+// operator did not ask for (time limit, heartbeat lost, SWR, connection lost…) it says why for a few seconds:
+// on a slow mobile link it was not clear what had ended the transmission.
+const PTT_LABEL = ptt.textContent;
+const PTT_LOW_S = 10;          // the last seconds are shown in yellow
+const PTT_STOP_SHOW_MS = 6000;
+let pttStopTimer = null, pttCounting = false;
+function pttShowCountdown(leftS) {
+  if (leftS === null) {
+    if (pttCounting) {
+      pttCounting = false;
+      ptt.classList.remove('is-low');
+      if (!pttStopTimer) ptt.textContent = PTT_LABEL;
+    }
+    return;
+  }
+  clearTimeout(pttStopTimer);
+  pttStopTimer = null;
+  ptt.classList.remove('is-stopped');
+  pttCounting = true;
+  ptt.textContent = `TX · ${leftS} s`;
+  ptt.classList.toggle('is-low', leftS <= PTT_LOW_S);
+}
+function pttShowStop(reason) {
+  pttCounting = false;
+  ptt.classList.remove('is-low');
+  ptt.classList.add('is-stopped');
+  ptt.textContent = `Stopped: ${reason}`;
+  clearTimeout(pttStopTimer);
+  pttStopTimer = setTimeout(() => {
+    pttStopTimer = null;
+    ptt.classList.remove('is-stopped');
+    if (!pttCounting) ptt.textContent = PTT_LABEL;
+  }, PTT_STOP_SHOW_MS);
+}
+
 function showTransmitState(onAir, txVfo) {
   if (onAir && ptt.classList.contains('is-keying')) {
     ptt.classList.remove('is-keying');
@@ -830,9 +879,15 @@ function showTransmitState(onAir, txVfo) {
   freqSubDisplay.classList.toggle('is-transmitting', onAir && txVfo === 'sub');
 }
 
+// Every control message carries this page's send time: the board refuses a PTT press that a stalled link delivered
+// late (it measures the link's normal delay from these)
 function sendTx(message) {
-  if (txSocket?.readyState === WebSocket.OPEN) txSocket.send(JSON.stringify(message));
+  if (txSocket?.readyState === WebSocket.OPEN) {
+    txSocket.send(JSON.stringify({...message, at: Math.round(performance.now())}));
+  }
 }
+let txLastReplyAt = 0;   // when the board's last TX status arrived (performance.now)
+const PTT_ANSWER_MS = 1500;
 
 // Release tail: after the operator lets go, TX stays on for about the audio's own delay (the time the
 // radio took to come on the air after the press, PTT_TAIL_MIN_MS to PTT_TAIL_MAX_MS), so the last words
@@ -908,6 +963,14 @@ async function pressPtt() {
   txKeyRequested = true;
   muteReceptionForTx(true);
   sendTx({t: 'ptt', on: true, tone, dbfs});
+  // The board answers every message at once: no answer means the link (or the board) is stalled, and the press
+  // may reach it late (it is then refused there)
+  const sentAt = performance.now();
+  setTimeout(() => {
+    if (txLastReplyAt < sentAt && socket === txSocket) {
+      txInfo.textContent = 'Board not answering: PTT not confirmed (slow link)';
+    }
+  }, PTT_ANSWER_MS);
 }
 
 txConnect.addEventListener('click', () => {
@@ -927,6 +990,7 @@ txConnect.addEventListener('click', () => {
     const state = JSON.parse(event.data);
     if (state.t === 'ft8_pong') { ft8Pong(state.mono); return; }
     if (state.t !== 'tx') return;
+    txLastReplyAt = performance.now();
     txAuthenticated = state.auth;
     if (txAuthenticated && txHeartbeat === null) ft8LastProbe = -5000;
     ft8Armed = state.ft8_owned === true;
@@ -970,9 +1034,15 @@ txConnect.addEventListener('click', () => {
       : `Clock: ${ft8Clock}`);
     showFt8Alc(ft8Armed && state.alc_valid ? state.alc_raw : null);
     const wasKeyedByUs = txKeyed && txOwnsKey;
+    const wasVoice = wasKeyedByUs && (txHeld || txKeyRequested);
     txKeyed = state.state === 'KEYED';
     txStopping = state.stopping === true;
     txOwnsKey = state.owner === true;
+    // Our voice PTT: the seconds left on the button; a stop we did not ask for: why
+    if (txKeyed && txOwnsKey && !txStopping && (txHeld || txKeyRequested)) pttShowCountdown(state.left_s);
+    else if (wasVoice && (txStopping || !txKeyed) && state.reason && state.reason !== 'PTT released') pttShowStop(state.reason);
+    else if (wasVoice && state.error) pttShowStop(state.error);
+    else pttShowCountdown(null);
     if (!txKeyed || !txOwnsKey || txStopping) pendingMicFrame = null;
     const receptionReady = state.rx_confirmed === true && state.rx_paused === false;
     muteReceptionForTx(state.on_air === true || (!receptionReady && (txKeyed || txStopping)));
@@ -1009,6 +1079,7 @@ txConnect.addEventListener('click', () => {
     cwkTxState(state);
   });
   socket.addEventListener('close', () => {
+    if (txKeyed && txOwnsKey && (txHeld || txKeyRequested)) pttShowStop('TX connection lost');
     clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;

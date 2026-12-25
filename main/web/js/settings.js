@@ -5,6 +5,7 @@
 const settingsDlg = document.getElementById('settingsDlg');
 const settingsAbout = document.getElementById('settingsAbout');
 let settingsAboutTimer = null;
+let clientsTimer = null;   // Clients tab refresh
 
 // Each tab: the elements moved in (the label around a control, or a whole group)
 const SETTINGS_ITEMS = {
@@ -252,6 +253,12 @@ function settingsShowTab(tab) {
   clearInterval(wlTimer);
   wlTimer = null;
   if (tab === 'wavelog') authReady.then(() => { wlLoad(true); wlTimer = setInterval(wlLoad, 3000); });
+  clearInterval(clientsTimer);
+  clientsTimer = null;
+  if (tab === 'clients') {
+    clientsLoad();
+    clientsTimer = setInterval(clientsLoad, 3000);
+  }
   if (tab === 'about') {
     settingsModelsLoad();
     settingsAboutLoad();
@@ -279,10 +286,29 @@ function settingsAboutRows(d) {
     ['IP', d.ip ? `${d.ip} (${location.hostname})` : location.hostname],
     ['NET rigctl', d.rigctld ? `${onOff(d.rigctld)}${d.rigctld.enabled ? ', TCP ' + d.rigctld.port : ''}` : '?'],
     ['Yaesu CAT', d.yaesu_cat ? `${onOff(d.yaesu_cat)}${d.yaesu_cat.enabled ? ', TCP ' + d.yaesu_cat.port : ''}` : '?'],
-    ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` : '?'],
+    ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` +
+      (d.tls_silent ? ` (${d.tls_silent} silent connections closed quickly)` : '') : '?'],
+    // Where the failed handshakes come from: each can hold the board's web server up to 3 s
+    ...(d.tls_err_peers && d.tls_err_peers.length ? [['Handshake errors from', d.tls_err_peers
+      .slice().sort((a, b) => b.n - a.n).map(p => `${p.ip}: ${p.n} (last ${p.ago_s} s ago)`).join(' · ')]] : []),
     ['TX', d.tx ? `${d.tx.state}${d.tx.reason ? ' · ' + d.tx.reason : ''}` : '?'],
     ['FT8 clock', d.ft8_tx ? d.ft8_tx.clock : '?'],
+    ...settingsTxStops(d.tx && d.tx.stops),
   ];
+}
+
+// The last transmissions the board stopped (a normal release is not listed): when, what was on the air, why
+const TX_STOP_KINDS = { voice: 'voice', tone: 'PTT / tone', cw: 'CW', ft8: 'FT8' };
+function settingsTxStops(stops) {
+  if (!Array.isArray(stops)) return [];
+  if (!stops.length) return [['TX stops', 'none since the board started']];
+  const ago = (s) => s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` :
+    `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min ago`;
+  const why = (e) => e.swr !== null && e.swr !== undefined
+    ? `SWR ${Number(e.swr).toFixed(2)}:1 (${e.reason === 'rise' ? 'rose' : e.reason === 'limit' ? 'above the limit' : e.reason})`
+    : e.reason;
+  return stops.map((e, i) => [i ? '' : 'TX stops',
+    `${ago(e.ago_s)} · ${TX_STOP_KINDS[e.kind] || e.kind}, ${(e.on_ms / 1000).toFixed(1)} s on air · ${why(e)}`]);
 }
 
 async function settingsAboutLoad() {
@@ -383,6 +409,8 @@ settingsDlg.addEventListener('close', () => {
   settingsAboutTimer = null;
   clearInterval(audioDiagTimer);
   audioDiagTimer = null;
+  clearInterval(clientsTimer);
+  clientsTimer = null;
 });
 // A click on the backdrop (outside the dialog box) closes it
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
@@ -431,6 +459,7 @@ async function netLoad() {
     NET_PORTS.forEach((k) => { netForm.elements[k].value = d[k]; });
     NET_TEXTS.forEach((k) => { netForm.elements[k].value = d[k] || ''; });
     netForm.elements.swr_max.value = ((d.swr_max_x10 || 30) / 10).toFixed(1);
+    netForm.elements.tx_heartbeat.value = ((d.tx_heartbeat_x10 || 15) / 10).toFixed(1);
     netInfo.textContent = '';
   } catch (e) {
     netLoaded = false;
@@ -447,6 +476,7 @@ netForm.addEventListener('submit', async (e) => {
   NET_PORTS.forEach((k) => { body[k] = Number(netForm.elements[k].value); });
   NET_TEXTS.forEach((k) => { body[k] = netForm.elements[k].value.trim(); });
   body.swr_max_x10 = Math.round(Number(netForm.elements.swr_max.value) * 10);
+  body.tx_heartbeat_x10 = Math.round(Number(netForm.elements.tx_heartbeat.value) * 10);
   const risks = Object.keys(NET_TX_RISK).filter((k) => body[k] && !netSaved[k]).map((k) => NET_TX_RISK[k]);
   if (risks.length && !confirm(risks.join('\n\n') + '\n\nSave?')) return;
   netInfo.textContent = 'Saving…';
@@ -652,3 +682,86 @@ fwUpload.addEventListener('click', () => {
   xhr.addEventListener('error', () => failed('The connection broke during the upload: nothing was changed. Try again.'));
   xhr.send(file);
 });
+
+// ---- Clients: who is connected to the board (GET /clients), and disconnecting one (POST /clients). Upstream lets anyone
+// logged in disconnect (its owner's decision, 2026-12-15); with the user accounts of this fork it is the admin's; with "Block 1 min" the board also refuses the page
+// to that address for a minute (owner, 2026-12-16), e.g. a laptop left asleep with the page open.
+const clientsBody = document.querySelector('#clientsTable tbody');
+const clientsInfo = document.getElementById('clientsInfo');
+const clientsBlock = document.getElementById('clientsBlock');
+const CLIENT_WEB_KINDS = ['audio', 'tx', 'scope'];   // closed by address (a page's line); others go by id
+const CLIENT_KINDS = {
+  audio: 'Audio stream', tx: 'TX session', scope: 'ACC scope (this page)', rigctl: 'NET rigctl',
+  yaesu: 'Yaesu CAT', accpage: 'ACC Scope page (http)',
+};
+
+function clientsDuration(s) {
+  if (s < 60) return s + ' s';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+}
+
+function clientsRow(label, ip, time, you, kick, ipKick, action = 'Disconnect') {
+  const tr = document.createElement('tr');
+  if (you) tr.classList.add('clients-you');
+  [label, ip + (you ? ' (you)' : ''), time].forEach((t) => {
+    const td = document.createElement('td');
+    td.textContent = t;
+    tr.append(td);
+  });
+  const td = document.createElement('td');
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = action;
+  b.addEventListener('click', () => {
+    // Block 1 min: by address (never one's own), which also closes that address's web connections
+    const block = action === 'Disconnect' && clientsBlock.checked && ipKick && !you;
+    clientsKick(block ? { ip, block: 60 } : kick, you, label + ' ' + ip, block);
+  });
+  td.append(b);
+  tr.append(td);
+  return tr;
+}
+
+async function clientsLoad() {
+  try {
+    const res = await fetch('/clients', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    const rows = [];
+    (d.pages || []).forEach((p) => rows.push(clientsRow('Page (browser)', p.ip, p.ago < 2 ? 'now' : p.ago + ' s ago',
+                                                         p.ip === d.you, { ip: p.ip }, true)));
+    (d.list || []).forEach((c) => rows.push(clientsRow(CLIENT_KINDS[c.kind] || c.kind, c.ip,
+                                                       c.s === undefined ? '' : clientsDuration(c.s), c.ip === d.you,
+                                                       c.kind === 'accpage' ? { acc: c.acc } : { id: c.id },
+                                                       CLIENT_WEB_KINDS.includes(c.kind))));
+    (d.blocked || []).forEach((b) => rows.push(clientsRow('Blocked', b.ip, b.s + ' s left', b.ip === d.you,
+                                                          { unblock: b.ip }, false, 'Unblock')));
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = 'Nobody connected';
+      tr.append(td);
+      rows.push(tr);
+    }
+    clientsBody.replaceChildren(...rows);
+  } catch (e) {
+    clientsInfo.textContent = 'Client list unavailable';
+  }
+}
+
+async function clientsKick(body, you, what, block) {
+  if (you && body.unblock === undefined && !confirm('This is your own connection (' + what + '). Disconnect it?')) return;
+  try {
+    const res = await fetch('/clients', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    clientsInfo.textContent = body.unblock !== undefined ? `Unblocked: ${body.unblock}`
+      : block ? `Disconnected and blocked for 1 min: ${body.ip}`
+      : d.closed ? `Disconnected: ${what}` : `Nothing to disconnect for ${what}`;
+  } catch (e) {
+    clientsInfo.textContent = 'Not done: no answer from the board';
+  }
+  setTimeout(clientsLoad, 500);
+}

@@ -50,6 +50,7 @@ esp_err_t app_config_load(app_config_t *cfg)
     cfg->com_cat_baud = COM_CAT_DEFAULT_BAUD;
     cfg->tx_max_seconds = TX_DEFAULT_SECONDS;
     cfg->swr_max = TX_SWR_DEFAULT;
+    cfg->tx_heartbeat_ds = TX_HEARTBEAT_DEFAULT_DS;
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
@@ -78,6 +79,11 @@ esp_err_t app_config_load(app_config_t *cfg)
         nvs_get_u8(handle, "swr_max", &swr);
         if (swr >= TX_SWR_MIN && swr <= TX_SWR_MAX) {
             cfg->swr_max = swr;
+        }
+        uint8_t hb = 0;
+        nvs_get_u8(handle, "tx_hb_ds", &hb);
+        if (hb >= TX_HEARTBEAT_MIN_DS && hb <= TX_HEARTBEAT_MAX_DS) {
+            cfg->tx_heartbeat_ds = hb;
         }
         cfg->tx_enabled = tx_enabled == 1;
         if (tx_seconds >= TX_MIN_SECONDS && tx_seconds <= TX_MAX_SECONDS) {
@@ -219,6 +225,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "tx_enabled", cfg->tx_enabled);
     if (err == ESP_OK) err = nvs_set_u16(handle, "tx_max_seconds", cfg->tx_max_seconds);
     if (err == ESP_OK) err = nvs_set_u8(handle, "swr_max", cfg->swr_max);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tx_hb_ds", cfg->tx_heartbeat_ds);
     if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_enable", cfg->rigctl_enabled);
     if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_trace", cfg->rigctl_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "rigctl_port", cfg->rigctl_port);
@@ -368,6 +375,12 @@ bool app_config_tx_enabled(void)
 {
     // Since 2026-12-10 (owner's request) the TX password is gone: who may transmit is the user account's TX right
     return s_active_config.tx_enabled;
+}
+
+int64_t app_config_tx_heartbeat_us(void)
+{
+    const unsigned ds = s_active_config.tx_heartbeat_ds;
+    return ds >= TX_HEARTBEAT_MIN_DS && ds <= TX_HEARTBEAT_MAX_DS ? (int64_t)ds * 100000 : TX_HEARTBEAT_DEFAULT_DS * 100000LL;
 }
 
 bool app_config_is_valid(const app_config_t *cfg)

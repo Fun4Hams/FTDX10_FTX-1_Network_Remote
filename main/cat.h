@@ -95,6 +95,7 @@ typedef struct {
     int8_t tuner_on;        /*!< FTX-1 AC readback: 0 OFF, 1 ON, -1 unread */
     int8_t cw_line;         /*!< PC KEYING menu (CW SETTING / MODE CW): 0 OFF or DAKY, 1 RTS, 2 DTR, -1 unread */
     int8_t bk_in;           /*!< BI: 0 break-in off, 1 on, -1 unread */
+    int8_t fsk_line;        /*!< RTTY SHIFT PORT (MODE RTTY, FTDX10): 0 SHIFT (rear jack), 1 RTS, 2 DTR, -1 unread */
     bool cw_port;           /*!< The radio's Standard COM Port (CW keying by DTR / RTS) is open */
     char cw_port_why[64];   /*!< Why it is not open (the last attempt), for the page and the serial log */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */
@@ -206,11 +207,39 @@ const char *cat_data_mode_error(void);
 
 /* CW keying from the web page's keyer (docs/cw-keyer-plan.md). The radio's Standard COM Port, the CP210x that is not
  * the CAT port, is opened for its DTR / RTS lines only; the PC KEYING menu says which one keys the radio. */
-typedef enum { CAT_CW_LINE_AUTO, CAT_CW_LINE_RTS, CAT_CW_LINE_DTR } cat_cw_line_t;
+typedef enum { CAT_CW_LINE_AUTO, CAT_CW_LINE_RTS, CAT_CW_LINE_DTR,
+               CAT_CW_LINE_RADIO,  /* no line: the FTDX10's own keyer plays the text (cat_keyer_play) */
+               CAT_CW_LINE_RTTY,   /* no line: the FTDX10's RTTY encoder sends the text (EM / EN), MAIN in RTTY */
+               CAT_CW_LINE_FSK     /* RTTY FSK keyed by the board: shift and PTT on the two lines (cat_fsk_lines) */
+} cat_cw_line_t;
 /** Raise (down = false) or lower the keying line. AUTO uses the PC KEYING menu. Raising clears both lines. */
 esp_err_t cat_cw_key(bool down, cat_cw_line_t line);
 /** Why CW keying cannot start or must stop, NULL when ready: port, PC KEYING, BK-IN, mode, TX VFO */
 const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line);
+/* RTTY FSK (FTDX10, owner 2026-12-21): the board keys the text itself on the Standard COM Port at 45.45 baud, the
+ * line of the RTTY SHIFT PORT menu asserted for space (released for mark), the other line, the radio's RTTY PTT,
+ * asserted for the whole session. Both lines are low outside it. */
+/** The FSK session's lines (CAT_CW_LINE_RTS or CAT_CW_LINE_DTR each, not the same): set before its session opens */
+void cat_fsk_lines(cat_cw_line_t shift, cat_cw_line_t ptt);
+/** Inside the FSK session: the PTT line asserted, the shift line asserted for space */
+esp_err_t cat_fsk_key(bool space);
+
+/* FTDX10 radio keyer (owner, 2026-12-20): the web CW keyer's text played by the radio's own keyer. Each piece is
+ * written into keyer memory 1-5 (KM) and played with KY by the CAT task, only inside the CW session; the memory's
+ * own message is read before the first piece and put back after the session. */
+#define CAT_KEYER_TEXT_MAX 50
+/** Queue one piece (printable ASCII, no ';' or '}', up to 50 characters): CW at wpm 4-60 (KM / KY), or RTTY
+ *  (rtty: EM / EN into RTTY message memory 1-5, wpm unused). ESP_ERR_INVALID_STATE outside the session or while the
+ *  previous piece has not been sent yet; ESP_ERR_INVALID_ARG for a bad piece. */
+esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, bool rtty, const char *text);
+/** When the last queued piece went out: 0 not yet, < 0 the write failed */
+int64_t cat_keyer_sent(void);
+/** True when the last piece was refused because its keyer memory could not be read (it is not overwritten) */
+bool cat_keyer_unread(void);
+/** Drop a piece not sent yet (every stop; also when the CW session ends) */
+void cat_keyer_cancel(void);
+/** Why the radio keyer cannot start or go on (NULL when it can): FTDX10; CW: BK-IN on, MAIN in CW; RTTY: in RTTY */
+const char *cat_keyer_error(int64_t keyed_at, bool rtty);
 /** Faults while a CW session runs: Hi-SWR, CAT lost, TX status unavailable (the radio may be in RX between words) */
 const char *cat_cw_fault(int64_t started);
 /** A CW session runs: the CAT loop polls the TX meters and the radio's state as while keyed */

@@ -24,6 +24,8 @@ function decRefresh() {
   if (!used('ft8')) { try { haltFt8('no FT8 decoder chosen'); } catch (e) { /* TX state not set up yet (page start) */ } }
   document.body.classList.toggle('uses-cw', used('cw'));
   document.body.classList.toggle('uses-rtty', used('rtty'));
+  // The CW / RTTY keyer panels follow these (cwkeyer.js, rttykeyer.js, loaded later)
+  document.dispatchEvent(new Event('decoders-changed'));
 }
 
 // FT8 was turned on or off from the board's prefs or the radio profile: CW on the same receiver stops
@@ -46,8 +48,8 @@ function decChoose(idx, kind) {
   const current = decCurrent(idx);
   if (current !== kind) {
     const text = kind === 'rtty' ? rttyChans[idx].doneEl.textContent
-      : kind === 'cw' ? cwChans[idx].doneEl.textContent
-      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].doneEl.textContent;
+      : kind === 'cw' ? cwChans[idx].raw
+      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].raw;
     decResetCall(idx, text);
   }
   const f = ft8Chans[idx];

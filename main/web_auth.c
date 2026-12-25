@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include "esp_heap_caps.h"
+#include "conn_list.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -165,7 +166,9 @@ static void peer_key(httpd_req_t *req, uint8_t key[16], char *label, size_t labe
     } else if (ss.ss_family == AF_INET6) {
         const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&ss;
         memcpy(key, &a->sin6_addr, 16);
-        strlcpy(label, "ipv6", label_size);
+        char ip[16];
+        conn_list_peer(fd, ip);   // an IPv4 browser on the IPv6 listener (::ffff:a.b.c.d) is labelled a.b.c.d
+        strlcpy(label, strcmp(ip, "?") ? ip : "ipv6", label_size);
     }
 }
 
@@ -377,6 +380,20 @@ static bool check_role(httpd_req_t *req, const web_user_t *u, user_role_t min_ro
     return true;
 }
 
+/** Settings -> Clients, Disconnect with "Block 1 min": true when this address is blocked (the answer is sent) */
+static bool reject_blocked(httpd_req_t *req, const char *label)
+{
+    const unsigned blocked_s = conn_list_blocked_s(label);
+    if (!blocked_s) return false;
+    char after[12];
+    snprintf(after, sizeof(after), "%u", blocked_s);
+    web_auth_set_common_headers(req);
+    httpd_resp_set_hdr(req, "Retry-After", after);
+    httpd_resp_set_hdr(req, "Connection", "close");
+    reject(req, "403 Forbidden", "Blocked for a while from Settings -> Clients");
+    return true;
+}
+
 bool web_auth_check_user(httpd_req_t *req, user_role_t min_role, bool state_changing, web_user_t *who)
 {
     if (!state_ready()) return reject(req, "500 Internal Server Error", "Out of memory");
@@ -384,6 +401,7 @@ bool web_auth_check_user(httpd_req_t *req, user_role_t min_role, bool state_chan
     char label[40];
     peer_key(req, key, label, sizeof(label));
     const int64_t now = esp_timer_get_time();
+    if (reject_blocked(req, label)) return false;
     web_user_t u;
     switch (authenticate(req, key, now, &u)) {
     case CRED_OK:
@@ -397,6 +415,7 @@ bool web_auth_check_user(httpd_req_t *req, user_role_t min_role, bool state_chan
     default:
         return reject_unauthorized(req);
     }
+    if (label[0] >= '0' && label[0] <= '9') conn_list_seen(label);   // Settings -> Clients: the pages seen lately
     if (!check_role(req, &u, min_role, state_changing, label)) return false;
     if (who) *who = u;
     return true;
@@ -404,6 +423,10 @@ bool web_auth_check_user(httpd_req_t *req, user_role_t min_role, bool state_chan
 
 bool web_auth_check_page(httpd_req_t *req)
 {
+    uint8_t key[16];
+    char label[40];
+    peer_key(req, key, label, sizeof(label));
+    if (reject_blocked(req, label)) return false;
     if (state_ready() && httpd_req_get_hdr_value_len(req, "Authorization") == 0) {
         web_user_t u;
         if (!from_session(req, esp_timer_get_time(), &u)) {

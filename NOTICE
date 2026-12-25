@@ -170,7 +170,7 @@ CTC token, overlap merger and ITA2 code from examples/nodejs/rtty_stream.mjs. Th
 RTTY pair to the model's 800 Hz), the stream with its preview and the A-TUNE pair search are ports of
 the owner's RttyDecoder (C#).
 
-  Projects  : https://github.com/e04/DeepRTTY (commit 8374bf8c41babdbbcedcc92196036fc2f51f3317)
+  Projects  : https://github.com/e04/DeepRTTY (commit 9cc243b730f96ac1804386e21b8fc96b869c4df9)
               Copyright (c) 2026 e04, MIT License (the full text is the same as in section 5)
               https://github.com/Eugen68/RttyDecoder
               Copyright (c) 2026 Eugen Trifu, YO9VA, MIT License
@@ -288,3 +288,9 @@ copied into this repository.
   Copyright : 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO,
               Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon
   License   : BSD 3-Clause (the opus COPYING file in the component)
+
+13. CwTextRepair JavaScript port (GNU General Public License, version 3)
+-------------------------------------------------------------------------
+
+main/web/js/cwrepair.js is a JavaScript port of CwTextRepair from CwDecoder by Eugen Trifu, YO9VA,
+the author of this project, released here under GPL-3.0-only like the rest of the project.
