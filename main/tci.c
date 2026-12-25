@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "tci.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -28,7 +29,9 @@
  * Everything runs on the TCI server's own httpd task (its stack in PSRAM): the client's commands in the WebSocket
  * handler, and a 30 ms tick (queued there by an esp_timer) that greets new clients, sends what changed on the
  * radio, the S meter and the audio blocks. One task writes to the sockets, so no frames interleave, and no new
- * task is needed. The radio state is the CAT client's snapshot (cat_get_state): TCI adds no CAT polling.
+ * task is needed. It never waits to send: what a slow client's send buffer does not take stays in that client's
+ * slot (out) and goes on the next ticks, so it costs only that client's audio, not the others'. The radio state is
+ * the CAT client's snapshot (cat_get_state): TCI adds no CAT polling.
  *
  * Transmit (serial menu x -> TX, off by default; the owner's decision of 2026-12-06): one client at a time keys
  * through tx.c, as the web TX panel does, so remote TX on, the TX time limit, the SWR stop, the RX confirmation
@@ -46,6 +49,9 @@ static const char *TAG = "tci";
 #define TCI_PEND_MAX      (TCI_SAMPLES_MAX + 2 * TCI_IN_FRAMES)
 #define TCI_LAG_MAX_MS    500                              // a client this far behind skips ...
 #define TCI_LAG_KEEP_MS   100                              // ... to the newest audio
+#define TCI_WS_HEAD_MAX   4                                // the server's WebSocket header: payloads below 64 KB
+#define TCI_OUT_MAX       (TCI_WS_HEAD_MAX + TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4 + 4096)  // a block + texts
+#define TCI_STUCK_US      (5 * 1000 * 1000)                // the socket takes nothing for this long: closed
 #define TCI_JOIN_RETRY_US (2 * 1000 * 1000)
 #define TCI_PROGRAM       "YaesuRemoteBridge"
 // The main DRAM heap (as web_server.c guards the audio streams): below this, no new client and no audio block
@@ -68,6 +74,10 @@ typedef struct {
     tci_decim_t dec;
     int16_t *pend;             // [TCI_PEND_MAX] samples waiting for a whole block (PSRAM)
     size_t pend_n;
+    uint8_t *out;              // [TCI_OUT_MAX] whole WebSocket frames not yet taken by the socket (PSRAM)
+    size_t out_at, out_n;      // out[out_at .. out_n - 1] waits
+    int64_t stall_us;          // the socket has been full since then, 0: it is not
+    int64_t moved_us;          // ... and last took something
     uint32_t count;            // Stream.count
     int64_t sensors_next_us;
     int last_dbm;
@@ -93,7 +103,7 @@ typedef struct {
     usb_audio_format_t fmt;
     int16_t *in;               // [TCI_IN_FRAMES * 2]
     int16_t *dec_out;          // [TCI_IN_FRAMES * 2]
-    uint8_t *block;            // [TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4]
+    uint8_t *block;            // [TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4] one RX audio block
     char *text;                // [TCI_TEXT_MAX + 1]
     cat_state_t *cs;           // the CAT snapshot, read on the server's task only
     // Transmit: the keying client, if any
@@ -182,13 +192,67 @@ static void close_slot(slot_t *sl, const char *why)
     httpd_sess_trigger_close(s_tci->srv, sl->fd);
 }
 
+/** Give the socket what waits for it, without blocking. False once the client is being closed. */
+static bool flush_out(slot_t *sl)
+{
+    if (sl->closing) return false;
+    if (sl->out_at == sl->out_n) return true;
+    const int64_t now = esp_timer_get_time();
+    const ssize_t n = send(sl->fd, sl->out + sl->out_at, sl->out_n - sl->out_at, MSG_DONTWAIT);
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        close_slot(sl, "send failed");
+        return false;
+    }
+    if (n > 0) {
+        sl->out_at += (size_t)n;
+        sl->moved_us = now;
+    }
+    const bool full = sl->out_at < sl->out_n;
+    if (!full) sl->out_at = sl->out_n = 0;
+    const bool began = full && !sl->stall_us;
+    if (began) sl->stall_us = sl->moved_us = now;
+    if (sl->stall_us) {
+        const unsigned ms = (unsigned)((now - sl->stall_us) / 1000);
+        portENTER_CRITICAL(&s_tci->stats_lock);
+        s_tci->stats.stalls += began;
+        if (ms > s_tci->stats.stall_max_ms) s_tci->stats.stall_max_ms = ms;
+        portEXIT_CRITICAL(&s_tci->stats_lock);
+    }
+    if (!full) {
+        sl->stall_us = 0;
+    } else if (now - sl->moved_us >= TCI_STUCK_US) {
+        close_slot(sl, "takes no data");
+        return false;
+    }
+    return true;
+}
+
+/** One whole WebSocket frame, header and payload in one send (httpd_ws_send_frame_async sends them apart, waits
+ *  for a full socket, and takes a partly sent frame for a sent one) */
 static bool send_frame(slot_t *sl, httpd_ws_type_t type, const uint8_t *data, size_t len)
 {
     if (sl->closing) return false;
-    httpd_ws_frame_t f = {.final = true, .type = type, .payload = (uint8_t *)data, .len = len};
-    if (httpd_ws_send_frame_async(s_tci->srv, sl->fd, &f) == ESP_OK) return true;
-    close_slot(sl, "send failed");
-    return false;
+    if (sl->out_at) {
+        memmove(sl->out, sl->out + sl->out_at, sl->out_n - sl->out_at);
+        sl->out_n -= sl->out_at;
+        sl->out_at = 0;
+    }
+    if (sl->out_n + TCI_WS_HEAD_MAX + len > TCI_OUT_MAX) {
+        close_slot(sl, "too far behind");
+        return false;
+    }
+    uint8_t *p = sl->out + sl->out_n;
+    *p++ = 0x80 | (uint8_t)type;   // FIN: never fragmented
+    if (len <= 125) {
+        *p++ = (uint8_t)len;
+    } else {
+        *p++ = 126;
+        *p++ = (uint8_t)(len >> 8);
+        *p++ = (uint8_t)len;
+    }
+    memcpy(p, data, len);
+    sl->out_n = (size_t)(p - sl->out) + len;
+    return flush_out(sl);
 }
 
 static void emit_one(void *arg, const char *cmd)
@@ -235,8 +299,10 @@ static slot_t *greet(int fd)
     }
     if (!sl) return NULL;
     int16_t *pend = sl->pend;
+    uint8_t *out = sl->out;
     memset(sl, 0, sizeof(*sl));
     sl->pend = pend;
+    sl->out = out;
     sl->fd = fd;
     sl->opened_us = esp_timer_get_time();
     sl->last_dbm = 1;   // none sent yet
@@ -296,6 +362,27 @@ static void send_block(slot_t *sl, unsigned len)
     }
 }
 
+static void note_skipped(size_t bytes, size_t bytes_per_ms)
+{
+    if (!bytes) return;
+    portENTER_CRITICAL(&s_tci->stats_lock);
+    s_tci->stats.skips++;
+    s_tci->stats.skipped_ms += (unsigned)(bytes / bytes_per_ms);
+    portEXIT_CRITICAL(&s_tci->stats_lock);
+}
+
+/** Whole blocks from pend, until the socket is full. True when less than a block is left. */
+static bool send_pend(slot_t *sl, unsigned len)
+{
+    while (sl->pend_n >= len) {
+        if (sl->closing || sl->out_n) return false;
+        send_block(sl, len);
+        sl->pend_n -= len;
+        memmove(sl->pend, sl->pend + len, sl->pend_n * sizeof(int16_t));
+    }
+    return true;
+}
+
 static void audio_client(slot_t *sl, const rx_ring_t *ring)
 {
     tci_client_t *c = &sl->cl;
@@ -320,12 +407,14 @@ static void audio_client(slot_t *sl, const rx_ring_t *ring)
     const size_t frame_bytes = in_ch * 2;
     const size_t bytes_per_ms = in_rate / 1000 * frame_bytes;
     if (rx_ring_avail(ring, sl->pos) > TCI_LAG_MAX_MS * bytes_per_ms) {
-        rx_ring_skip(ring, &sl->pos, TCI_LAG_KEEP_MS * bytes_per_ms);
+        note_skipped(rx_ring_skip(ring, &sl->pos, TCI_LAG_KEEP_MS * bytes_per_ms), bytes_per_ms);
     }
     const unsigned len = tci_client_length(c);
-    for (int guard = 0; guard < 64 && sl->fd >= 0; ++guard) {
+    // A full socket: the audio waits in the ring (up to TCI_LAG_MAX_MS), the other clients go on
+    for (int guard = 0; guard < 64 && send_pend(sl, len) && !sl->closing && !sl->out_n; ++guard) {
         uint64_t lost = 0;
         const size_t n = rx_ring_read(ring, &sl->pos, (uint8_t *)s_tci->in, TCI_IN_FRAMES * frame_bytes, &lost);
+        note_skipped((size_t)lost, bytes_per_ms);
         if (n == 0) break;
         const size_t frames = n / frame_bytes;
         tci_map_channels(s_tci->in, frames, in_ch, c->channels, s_tci->in);
@@ -334,11 +423,6 @@ static void audio_client(slot_t *sl, const rx_ring_t *ring)
         if (sl->pend_n + values > TCI_PEND_MAX) values = TCI_PEND_MAX - sl->pend_n;
         memcpy(sl->pend + sl->pend_n, s_tci->dec_out, values * sizeof(int16_t));
         sl->pend_n += values;
-        while (sl->pend_n >= len && sl->fd >= 0) {
-            send_block(sl, len);
-            sl->pend_n -= len;
-            memmove(sl->pend, sl->pend + len, sl->pend_n * sizeof(int16_t));
-        }
     }
 }
 
@@ -563,6 +647,10 @@ static void tick_work(void *arg)
     for (size_t i = 0; i < n; ++i) {
         if (httpd_ws_get_fd_info(t->srv, fds[i]) == HTTPD_WS_CLIENT_WEBSOCKET && !slot_of(fds[i])) greet(fds[i]);
     }
+    // What a full socket did not take on the last tick
+    for (int i = 0; i < TCI_MAX_CLIENTS; ++i) {
+        if (t->slot[i].fd >= 0) flush_out(&t->slot[i]);
+    }
     // What changed on the radio, to everyone
     tci_state_t st;
     read_state(&st);
@@ -683,6 +771,17 @@ static esp_err_t ws_handler(httpd_req_t *req)
     const int fd = httpd_req_to_sockfd(req);
     slot_t *const keyer = s_tci->tx_slot >= 0 && s_tci->slot[s_tci->tx_slot].fd == fd ? &s_tci->slot[s_tci->tx_slot]
                                                                                         : NULL;
+    if (f.type == HTTPD_WS_TYPE_PING || f.type == HTTPD_WS_TYPE_CLOSE) {
+        // Answered here, not by httpd: its answer could land inside a frame of ours that is only partly sent
+        uint8_t ctl[125];
+        f.payload = ctl;
+        if (f.len > sizeof(ctl)) return ESP_FAIL;
+        if (f.len && (err = httpd_ws_recv_frame(req, &f, sizeof(ctl))) != ESP_OK) return err;
+        slot_t *const from = slot_of(fd);
+        const bool ping = f.type == HTTPD_WS_TYPE_PING;
+        if (from) send_frame(from, ping ? HTTPD_WS_TYPE_PONG : HTTPD_WS_TYPE_CLOSE, ctl, ping ? f.len : 0);
+        return ping ? ESP_OK : ESP_FAIL;   // ESP_FAIL: httpd closes the session
+    }
     if (f.type == HTTPD_WS_TYPE_PONG) {
         // The keying client answers our pings: PTT and TUNE stay keyed while it does (TCI audio needs its audio)
         uint8_t pong[125];
@@ -807,6 +906,9 @@ static esp_err_t on_open(httpd_handle_t hd, int fd)
                  (ip >> 8) & 255, ip & 255, why);
         return ESP_FAIL;
     }
+    // No Nagle wait for the client's ACK (up to 200 ms on Windows) before the end of a block goes out
+    const int one = 1;
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) ESP_LOGW(TAG, "TCP_NODELAY not set");
     return ESP_OK;
 }
 
@@ -859,7 +961,8 @@ esp_err_t tci_start(void)
     for (int i = 0; i < TCI_MAX_CLIENTS && ok; ++i) {
         t->slot[i].fd = -1;
         t->slot[i].pend = psram_calloc(TCI_PEND_MAX, sizeof(int16_t));
-        ok = t->slot[i].pend != NULL;
+        t->slot[i].out = psram_calloc(1, TCI_OUT_MAX);
+        ok = t->slot[i].pend && t->slot[i].out;
     }
     t->stats.enabled = true;
     t->stats.read_only = t->read_only;
@@ -882,14 +985,15 @@ esp_err_t tci_start(void)
     hc.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     hc.task_priority = 4;
     hc.core_id = 1;                    // the audio's decimation away from Wi-Fi and lwIP on core 0
-    hc.send_wait_timeout = 2;          // seconds: a stuck client is closed, not waited for
+    hc.send_wait_timeout = 2;          // seconds: only httpd's own answers (the handshake) wait, see flush_out
     hc.recv_wait_timeout = 5;
     hc.open_fn = on_open;
     hc.close_fn = on_close;
     hc.uri_match_fn = httpd_uri_match_wildcard;
     esp_err_t err = httpd_start(&t->srv, &hc);
     if (err == ESP_OK) {
-        static const httpd_uri_t ws = {.uri = "/*", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true};
+        static const httpd_uri_t ws = {.uri = "/*", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true,
+                                       .handle_ws_control_frames = true};
         err = httpd_register_uri_handler(t->srv, &ws);
     }
     if (err == ESP_OK) {
