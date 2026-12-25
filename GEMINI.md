@@ -24,8 +24,18 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    "TCI transmit" switch (serial menu `x` → `TX`, off by default, never with TCI read-only) and remote TX on. It keys
    only through `tx.c`, like the web TX panel: one source at a time, the TX time limit, SWR stop, heartbeat (its TX
    audio, or WebSocket pongs for PTT / TUNE) and TX off when the client disconnects all apply. Keep it opt-in.
+   Exception (owner, 2026-12-20): the FTDX10's own keyer over CAT (`KM` write, `KS`, `KY` for CW; `EM` write, `EN`
+   for RTTY, owner 2026-12-21) for the CW and RTTY keyer panels' macros and free text, only from the authenticated web
+   TX / CW panel, behind the user account's TX right (Connect TX), the heartbeat, the TX time limit and SWR protection (`CAT_AUTH_KEYER`, `KY` /
+   `EN` only inside the web keyer session); TX0 on every stop; the memory's own message is read first and put back after.
+   Exception (owner, 2026-12-21): RTTY FSK from the web RTTY keyer panel: the board keys the text on the Standard COM
+   Port, the shift on the RTTY SHIFT PORT line and PTT on the other line, only behind the user account's TX right (Connect TX), the heartbeat,
+   the TX time limit and SWR protection, MAIN in RTTY; both lines low whenever no RTTY FSK session runs, then TX0.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
+   Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from
+   the serial menu (`e`, default 1.5 s), for mobile data links whose stalls stopped TX. Do not go beyond 4.0 s or
+   make it settable from the network.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
    Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
@@ -35,6 +45,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    page's RIG ON button (operator or admin login, as RIG OFF), only while CAT is down (no radio identified); any model, the FTX-1
    ignores it (owner, 2026-12-13).
    The page's CAT console may send `ID;` / `PS1;` by hand in that same state (owner, 2026-12-13); nothing else changes.
+   Exception (owner, 2026-12-20): the web radio keyer's `KM{1-5}{text}};` / `KM{1-5}{saved};`, `KS{004-060};` and
+   `KY{6-A};` (FTDX10, `CAT_AUTH_KEYER`, see rule 1); `KM{1-5};` reads for anyone who may control the radio.
+   The same for RTTY (owner, 2026-12-21): `EM0{1-5}{text};` / `EM0{1-5}{saved};` and `EN0{1-5};` with
+   `CAT_AUTH_KEYER`; `EM0{1-5};` reads for anyone who may control the radio.
    Exception (owner, 2026-12-03): with Yaesu CAT full access on, that server's commands bypass the allow-list
    (`CAT_AUTH_PASSTHROUGH`); every other path keeps it.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
@@ -72,7 +86,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_wifi`, `host_wifi_cfg`, `host_wavelog`, `host_tci`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_conn_list`, `host_tls_gate`, `host_wifi`, `host_wifi_cfg`, `host_wavelog`, `host_tci`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.

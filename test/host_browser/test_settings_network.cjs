@@ -80,7 +80,7 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
     yaesu_port: 4533, tci_port: 40001, log_udp_port: 2241, acc_web_port: 8081, rigctl_allow: '192.168.1.0/24,10.8.0.5',
     yaesu_allow: '', tci_allow: '10.8.0.0/16', log_udp_ip: '192.168.1.10', tx_enabled: false, tci_tx: false,
     yaesu_full: false, board_log: true, com_cat: false, tx_max_seconds: 90, com_cat_baud: 115200, hostname: 'ftdx10-remote',
-    swr_max_x10: 25 });
+    swr_max_x10: 25, tx_heartbeat_x10: 15 });
   assert.equal(posts[1].headers['x-requested-with'], 'ftx1');
   assert.equal(await page.isVisible('#netRestart'), true);
   // An invalid address is refused by the browser; the board's refusal is shown

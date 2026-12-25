@@ -159,7 +159,7 @@ The firmware recognises the radio from its answer to the CAT command `ID;` and l
 | USB audio (measured) | UAC 1.0, 48 kHz / 44.1 kHz, 2 ch, 16 bit; L = MAIN, R = SUB | UAC 1.0, 18 formats from 8 to 48 kHz, 1 or 2 ch, 8 or 16 bit; 48 kHz 2 ch 16 bit is used |
 | USB descriptor | fits the default 256-byte control buffer | larger: needs `CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048` (set in `sdkconfig.defaults`) |
 
-Both radios connect the same way: one USB cable carries the two CP210x serial ports (the CAT one is found automatically) and the USB audio codec. The browser page adapts to the radio it reports: on the FTDX10 the SUB receiver controls, the SUB scope and the SUB FT8 decoder are hidden, and 2 m / 70 cm and the C4FM modes are not offered. Each receiver card has a **BAND** and a **MODE** list on one row: BAND shows the band of the current frequency (— outside the amateur bands) and jumps to a band's usual frequency; MODE lists all of the radio's modes.
+Both radios connect the same way: one USB cable carries the two CP210x serial ports (the CAT one is found automatically) and the USB audio codec. The browser page adapts to the radio it reports: on the FTDX10 the SUB receiver controls, the SUB scope and the SUB FT8 decoder are hidden, and 2 m / 70 cm and the C4FM modes are not offered. Each receiver card has a **BAND** and a **MODE** list on one row: BAND shows the band of the current frequency (— outside the amateur bands) and returns to the frequency and mode you last used on that band, per receiver, as the radio's band stack (kept in this browser; the first time on a band it jumps to the band's usual frequency and mode); MODE lists all of the radio's modes.
 
 A radio that answers `ID;` with a model the firmware does not know gets a read-only profile: its frequency and mode are shown, but nothing is ever sent to it except read commands.
 
@@ -341,7 +341,18 @@ If your module is different, change the following.
 
 ## First-time setup and flashing
 
+> **New board, step by step:** [docs/install-new-board.md](docs/install-new-board.md) walks through a first
+> install on Windows with the released firmware, from the hardware to the first page (no ESP-IDF needed).
+> Download the firmware from the latest release: <https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases/latest>.
+
 ### 1. Build and flash
+
+**Ready-made firmware (upstream's, without this fork's additions):** each version is published on upstream's
+[Releases](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases) page: `network_remote-merged.bin` for a
+new board (written at `0x0`, it erases the settings), `network_remote_ota.bin` + `ota_data_initial.bin` to update a
+board that is set up (the settings are kept), `scrie_firmware.bat` for Windows, and `SHA256SUMS`. With these you do not
+need ESP-IDF; continue with "2. Interactive setup" below. The Release workflow (`.github/workflows/release.yml`) builds
+and publishes them; in this fork it runs only when started by hand (Actions → Release → Run workflow).
 
 Credentials (Wi-Fi password and OTA password) do not have to be built in. You can build and flash as is.
 
@@ -364,7 +375,7 @@ idf.py -p PORT flash monitor
 
 #### Flashing on Windows with a double click
 
-[`tools/scrie_firmware.bat`](tools/scrie_firmware.bat) (Romanian prompts) installs esptool if needed, lists the COM ports, and either updates the app while **keeping** the Wi-Fi and passwords (`ota_data_initial.bin` at 0xf000 and the app at 0x20000) or writes the whole merged image (which **erases** the settings, for a new board). Put it in the folder with the `.bin` files from `build/`, with `network_remote-merged.bin` from the merge command below and a copy of `network_remote.bin` named `network_remote_ota.bin`.
+[`tools/scrie_firmware.bat`](tools/scrie_firmware.bat) installs esptool if needed, lists the COM ports, and either updates the app while **keeping** the Wi-Fi and passwords (`ota_data_initial.bin` at 0xf000 and the app at 0x20000) or writes the whole merged image (which **erases** the settings, for a new board). Put it in the folder with the `.bin` files from `build/`, with `network_remote-merged.bin` from the merge command below and a copy of `network_remote.bin` named `network_remote_ota.bin`.
 
 > Writing the merged image at 0x0 also overwrites the NVS partition (0x9000), so the settings are lost. To update a configured board, write only the app, or use OTA.
 
@@ -619,6 +630,19 @@ Wi-Fi, passwords and the TX settings cannot be changed from here. While the log 
 Each receiver card shows its frequency in the title, beside **VFO-A** / **VFO-B** (on the FTDX10, the VFO the MAIN
 card shows), so it stays in view on a phone when the large display is scrolled away.
 
+### LOCK (MAIN)
+
+**LOCK**, right after the frequency in the MAIN card's title, holds MAIN's frequency against accidental tuning from
+this page: while it is on (orange), the mouse wheel on the display, the dial and its ◀ ▶ arrows, the scope's step
+arrows, a click on the ACC scope / waterfall, RECENT and a click in the RTTY list no longer change it (the button
+flashes red instead). Two ways still work:
+- **BAND**: changes band and turns LOCK off.
+- **SET** (direct entry): tunes there and keeps LOCK on, also when the new frequency is in another band.
+
+LOCK belongs to this page only (it is not the radio's LOCK and is not saved): the radio's own knob, ZIN and the
+CAT programs (Log4OM, OmniRig) still tune, and SUB is not affected. On the FTDX10 it holds the VFO the MAIN card
+shows.
+
 ### Recent frequencies (RECENT)
 
 Right of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on
@@ -673,9 +697,27 @@ link) and are kept in that browser:
   (serial menu 9 and 0) are in Users. Only "show passwords in plain text" (5) stays in the serial menu.
 - **Wavelog:** the board's Wavelog client (see "Wavelog (instead of WaveLogGate)"). Everyone logged in sees its
   state; an operator can retry and send ADIF; the settings and Test connection are the admin's.
+- **Clients:** who is connected to the board, refreshed every 3 s while the tab is open: the pages (browsers) that
+  asked the board for something in the last 15 s, the audio stream, the TX session, the ACC scope stream, NET rigctl and
+  Yaesu CAT clients and the ACC Scope page's viewers, each with its IP address and how long it has been
+  connected; your own address is marked *(you)*. **Disconnect** closes that connection (admins only in this fork, where the tab is the admin's;
+  upstream lets anyone logged in; for your own, the page asks first). On a page's line it closes that browser's
+  audio stream, TX session and scope stream. The usual safety applies: a TX session that ends releases TX, and a
+  Yaesu CAT client with full access that keyed the radio gets TX0. A page or program may connect again on its
+  own, unless **Block 1 min** is ticked: Disconnect then also refuses the web page (and its audio, TX and scope) to
+  that address for a minute, e.g. a laptop left asleep with the page open. The blocked address is listed with the
+  seconds left and an **Unblock** button; your own address cannot be blocked, and NET rigctl / Yaesu CAT clients
+  are only disconnected. To keep someone out for good, change or delete their user account (Users), or the allowed clients
+  for NET rigctl / Yaesu CAT.
+  Every listener has its own line (this fork serves several listeners at once, so there is no TAKE AUDIO: a
+  browser never loses its audio to another one). A browser with TX connected that does not play the audio says
+  so under PTT ("Audio is off here: press PLAY to hear the radio"); keying stays possible.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
-  the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
+  the full JSON. **TX stops** lists the last 5 transmissions the board stopped, newest first: how long ago, what was
+  on the air (voice, PTT / tone, CW, FT8) and for how long, and why (the SWR at an SWR stop, the TX time limit,
+  heartbeat lost, connection closed…). A normal end (you let go, CW sent, FT8 frame complete or halted) is not
+  listed. Kept until the board restarts. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
   DTR / RTS lines of the COM port), software restart, crash, watchdog, brownout (supply voltage), and how many
   restarts since power-on. After a crash it also gives its reason, the address and a short backtrace (kept in RTC
   memory across the restart, since the crash text on the COM port is lost when that port speaks Yaesu CAT); send
@@ -777,7 +819,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`; the optional Ethernet's in `eth_ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `ssid`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`; the optional Ethernet's in `eth_ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `ssid`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest); `tx.stops`, the last 5 transmissions the board stopped (not a normal release), newest first: `ago_s`, `on_ms` (keyed for), `kind` (`voice`, `tone`, `cw`, `ft8`), `reason` and `swr` (at an SWR stop, else `null`) |
 | `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes (listener); the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
@@ -792,6 +834,8 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `POST /wificfg` | Change them (admin): any of `ssid1`…`ssid5`, `pass1`…`pass5` (`""` = open, else 8–63 characters or 64 hex digits), `prio1`…`prio5` (1–9), `ap_pass` (`""` = off, else 8–63), `ota_user`, `ota_pass` (`""` = OTA off, else 12+); network 1 cannot be cleared. Saved at once, used from the next restart; 400 on an invalid value, 503 while transmitting |
 | `POST /sysaction` | `{"action":"cert"}`: a new HTTPS certificate at the next start; `{"action":"erase"}`: settings and saved Wi-Fi networks back to defaults (user accounts stay). Admin only |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `GET /clients` | Who is connected (JSON): `you` (the asker's IPv4), `list` (`id`, `kind`: `audio`, `tx`, `scope`, `rigctl`, `yaesu`, or `accpage` with `acc` instead of `id`; `ip`; `s`, seconds connected) `pages` (`ip`, `ago`, seconds since its last request; the last 15 s) and `blocked` (`ip`, `s`, seconds left) |
+| `POST /clients` | Disconnect: JSON `{"id":N}` one connection, `{"ip":"a.b.c.d"}` that address's audio, TX and scope connections, `{"acc":N}` an ACC Scope page viewer; `{"ip":"a.b.c.d","block":60}` also refuses the page to that address for a minute (not the asker's own: 400), `{"unblock":"a.b.c.d"}` lifts it. Answers `{"closed":n}` (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
@@ -1073,6 +1117,11 @@ project (`docs/protocol.md`); the code here is written from that description.
 
 **Wiring** (the same as that project's board): each signal through **470 ohm**, ground direct.
 
+**Connector:** the FTDX10's ACC socket is a **13-pin DIN of normal (full) size**, not a mini-DIN (a 13-pin
+mini-DIN does not exist). It is the same connector as the ACC socket of the Icom IC-7300, so a 13-pin DIN plug
+with wires (an IC-7300 ACC lead) or a 13-pin DIN extension cable fits. The author soldered a shielded cable with
+4 wires directly to a 13-pin DIN plug, the shield to ground (pin 2).
+
 ![FTDX10 ACC socket to ESP32-S3 wiring](docs/acc-wiring.png)
 
 The drawing and a step-by-step note are in [`docs/acc-wiring.md`](docs/acc-wiring.md).
@@ -1256,6 +1305,7 @@ listens: it never keys the radio and sends no CAT command.
 - Text appears word by word; the last word, still uncertain, is shown in grey
   until it is confirmed. A new station or the end of a transmission starts a new line. `CLEAR` empties the panel.
 - Callsigns recognized by the HamCallsign rules are marked directly in the confirmed (white) text: green means the callsign is in `MASTER.SCP`, gold means a valid format not found there (possibly a decoding error), and orange means your own callsign. The current sender is additionally **bold**, using the existing `DE` / `CQ` / repeat / recency score over at most the last 400 confirmed characters since QSY, decoder change or `CLEAR`. Provisional grey text is never marked. Tokens such as `599`, `5NN`, `73` and `QTH` remain plain text.
+- **FIX** (on by default, saved in this browser) shows the confirmed text repaired, as the CwDecoder app does: words the model glued are split (`CQDEF6` → `CQ DE F6`, `5NNTU` → `5NN TU`), a callsign it broke is joined (`F6 BI I` → `F6BII`, `YO9 VA` → `YO9VA`), and a callsign one letter away from one repeated at least twice around it is replaced by that one (`F6BII F6BII PF6BII` → `F6BII F6BII F6BII`). A callsign in `MASTER.SCP` is never replaced, and common CW words (`R`, `TU`, `5NN`…) are never glued into a callsign. Display only: the decoded text is kept as it came, and FIX off shows it unchanged.
 - Hover a marked callsign for its country, continent, CQ / ITU zones and recognition status, plus the click / double-click instructions. Click copies the full callsign and briefly shows `COPIED`; double-click opens QRZ.com by the home call (for example `DL/YO9VA/P` opens `YO9VA`). The board itself never contacts QRZ.com.
 - **My call** is optional and saved in this browser as `ftx1.mycall`; matching uses the home call, so `YO9VA/P` matches `YO9VA`.
 - On first selection of CW or RTTY, the browser downloads `cty.dat` (AD1C / country-files.com) and `MASTER.SCP` (supercheckpartial.com) from jsDelivr at the pinned HamCallsign source commit, verifies both SHA-256 hashes, and caches the files. If either download fails, recognition falls back to the Android callsign format only: no extended prefixes, country lookup or `Known` status; the tooltip says `Country data not loaded`.
@@ -1314,12 +1364,14 @@ For technical evaluations, memory estimations on on-device FT8 decoding on the E
 ## RTTY decoder
 
 Choose `RTTY` in the DECODER list of a receiver. It uses [DeepRTTY](https://github.com/e04/DeepRTTY) by e04
-(MIT License), a neural decoder that copies about 4 dB below where fldigi or MMTTY start to fail, with the
+(MIT License), a neural decoder that copies about 3 dB (random letters) to 7 dB (usual RTTY macros) below where fldigi or MMTTY start to fail, with the
 front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68/RttyDecoder). It only listens.
 
 - **45.45 baud, 170 Hz shift** only (what the model was trained on), ITA2 with LTRS / FIGS and USOS.
-- Text is confirmed in fixed 12 s windows: grey until then. **Stream** `Rapid` / `Normal` / `Precise`: a window
-  every 2 / 4 / 8 s, text confirmed after about 4 / 7 / 13 s (`Normal` gives practically the same text as `Precise`).
+- Text is confirmed in fixed 6 s windows (the DeepRTTY model of 12 Dec 2026): grey until then. **Stream** `Turbo` /
+  `Rapid` (default) / `Normal`: a window every 0.5 / 2 / 4 s, text confirmed after about 1.3 / 3.5 / 6.5 s, practically
+  the same text (as measured in RttyDecoder). `Turbo` also refreshes the grey text every 0.5 s and needs about 4 times
+  the computing of `Rapid`; a slow phone may fall behind. `Precise`, saved by earlier versions, becomes `Normal`.
 - A pause on air of more than 2 s (no character) starts the next text after a space, so a new over does not
   run into the last word (`YO3YX` then `RST 599` no longer gives `YO3YXRST 599`).
 - Callsigns recognized by HamCallsign are marked directly in the confirmed (white) text: green means present in `MASTER.SCP`, gold means valid format but not found there (possibly a decoding error), and orange means your own callsign. The current sender is additionally **bold**, scored from the last 400 confirmed characters since QSY, decoder change or `CLEAR`. Provisional grey text is never marked; `599`, `5NN`, `73`, `QTH` and other non-callsign tokens remain plain text.
@@ -1344,7 +1396,7 @@ front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68
   the VFO goes on the pair's Mark (the upper RF tone), so the pair lands on the decoder's tones (RIG / Mark). On the audio
   scope A-TUNE only moves the decoder and never changes the radio's frequency.
 - Changing frequency (150 Hz or more), mode or VFO starts a new line and forgets a tuned pair.
-- Like the CW decoder, the model (5.7 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
+- Like the CW decoder, the model (14 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
   versions on first use, checked against their SHA-256 and kept in the browser's cache.
 
 ## AI noise reduction
@@ -1423,6 +1475,15 @@ The `X-Requested-With: ftx1` header is required as CSRF protection (without it t
   Not verified: actual rollback behavior, and updating while USB audio is being streamed.
 
 ## Self-signed certificate
+
+**Silent connections do not hold the server.** The HTTPS server does the TLS handshake of a new connection in its
+single task, and nothing else (the page, its TX connection: PTT, Connect TX) is served meanwhile. A browser's speculative
+"preconnect", or a tab left open on another computer that keeps retrying, opens connections that send nothing; each
+used to hold the server for the whole 3 s handshake timeout, and one such laptop delayed PTT and the TX connection by 15-18 s
+(2026-12-22). The board now waits at most 0.5 s for a new connection's first byte (a real browser sends it at once)
+and only 0.1 s for an address that did this twice in the last minute; such a connection is closed, and the browser
+opens a new one when it has a request. Settings → About shows how many were closed ("silent connections closed
+quickly") next to the handshake errors.
 
 On the first successful Wi-Fi boot, the board creates an EC P-256 key and a self-signed certificate.
 It saves the pair in NVS and reuses it after power cycles, OTA and serial updates that preserve settings.
@@ -1623,7 +1684,7 @@ for remote PTT. The firmware waits for fresh
 CAT confirmation of the mode and the selected transmitter. Select USB modulation on the radio to use the test tones. The firmware leaves the modulation-source and transmit-gain menus under local control.
 
 The device releases PTT on button/key release, a closed connection, 1.5 seconds without the owner's
-heartbeat, the transmit time limit, loss of CAT or USB audio, high SWR, or missing or unexpected
+heartbeat (serial menu `z`, see below), the transmit time limit, loss of CAT or USB audio, high SWR, or missing or unexpected
 transmit status. While keyed, the firmware waits for a CAT poll's replies before issuing the next poll, up to 1.5 seconds on the FTX-1 or 300 ms on
 the FTDX10. Telemetry writes have a 1.2-second budget. A write timeout by itself
 does not indicate CAT loss, which is reported after three seconds without a valid reply.
@@ -1668,7 +1729,10 @@ for a short tail after you let go: TX stays on for the delay measured at the sta
 still reach the radio. Pressing again during the tail just goes on transmitting. Words spoken while the button is still
 green are not lost: the page keeps up to 0.4 s of speech captured from the press and sends it once the radio
 is keyed (leading silence is dropped, so waiting for red adds nothing). The short delay this adds is caught up
-in the next pause between words. Next to TUNE, a
+in the next pause between words. While keyed, the button shows the seconds left of the TX time limit
+(**TX · 87 s**, the last 10 in yellow). When TX stops without you letting go, it says why for 6 s:
+**Stopped: TX time limit**, **Stopped: Heartbeat lost** (no message from the page for 1.5 s, e.g. a mobile data
+link that stalled), **Stopped: TX connection lost**, an SWR stop and so on. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends
@@ -1687,6 +1751,20 @@ The test tone defaults to −24 dBFS, with an adjustable range of −60 to −6 
 signal is bounded by the combined peak. Select DATA-USB with the radio's modulation source set to USB
 for the phase 2 bench test. The firmware preserves the radio's modulation source and input gain settings.
 Use a dummy load and minimum power.
+
+The serial menu option `z` (upstream: `e`, which is NET rigctl read-only in this fork) and Settings → Network → Transmit set the **TX heartbeat**: TX (voice, tones, CW and FT8) stops when the page has sent
+nothing for this long, 1.5 s by default, up to 4.0 s (one decimal). On a mobile data link the connection often stalls
+for more than 1.5 s, which stopped TX with "Heartbeat lost"; 2.5–3.0 s rides those stalls out. The longer it is, the
+longer the radio may go on transmitting after the link is really gone; SWR protection and the TX time limit run on
+the board, next to the radio, and are not affected (owner's decision, 2026-12-16). Settings → Network shows the
+value.
+
+**A late PTT press is not keyed.** A link that stalls (Wi-Fi, VPN, a busy board) can hold the page's messages back
+and then deliver them all at once, seconds later: the press and its release would key the radio long after you let
+go. Every TX control message carries the page's own send time; the board learns the link's normal delay from them
+and refuses a PTT press (voice, tones, PTT only) that arrives more than 1 s later than that, with
+"PTT arrived N s late: not keyed". When the board does not answer a press within 1.5 s, the page shows
+"Board not answering: PTT not confirmed (slow link)".
 
 The serial menu option `s` sets the SWR limit from 1.5:1 to 3.0:1 (default 3.0:1). While keyed, the
 device reads RM5 (power) and RM6 (SWR). When PO reaches 3 on its raw 0–255 scale, the device checks the
@@ -1900,12 +1978,69 @@ between overs and checked when an over starts. A key-down
 longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
 TX time left or than 512 elements.
 
+### Radio keyer (FTDX10, CAT)
+
+With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10)**, the macros and the free text are played by
+the FTDX10's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
+spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
+and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
+is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
+and writes it back once the session has ended and the radio is in RX again, then reads it once more to check it (up to
+three tries). A memory that does not answer the read is not overwritten: nothing is sent. The paddles always use DTR / RTS, as above; touching a paddle
+stops the text.
+
+- On the radio: **BK-IN ON** and MAIN (or SUB when it transmits) in **CW-U** / **CW-L**; PC KEYING is not needed.
+- The radio's keyer memory plays A–Z, 0–9, space and `/ ? . , = + -`: `<AR>` is sent as `+`, `<BT>` as `=`,
+  another prosign as its letters; other characters are left out.
+- It is one TX session from the first piece to 1 s after the last, behind the user account's TX right (Connect TX), the heartbeat, the
+  TX time limit (text longer than the time left is refused) and SWR protection. **STOP**, and every TX stop,
+  sends TX0, which stops the radio's keyer at once.
+- **Training** plays the sidetone only. On an FTX-1 the page refuses it (the FTX-1 keeps the page keyer).
+
+### RTTY keyer (FTDX10, CAT)
+
+**Settings → TX / CW → RTTY keyer panel (FTDX10)** shows an RTTY panel under the decoders (on an FTDX10, while TX
+is enabled on the board and a receiver uses the **RTTY** decoder; with another decoder, or none, it hides and an RTTY
+over still sending stops): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
+the page sends it in pieces of up to 50 characters, and the board writes each into the RTTY message memory set by
+**Keyer memory** (1–5, the same as the CW radio keyer) and sends it (`EM0{n}{text};`, then `EN0{n};`), one piece
+after the other. Before the first piece the board reads that memory's own message (`EM0{n};`) and writes it back
+once the session has ended and the radio is in RX again, checked the same way as for CW.
+
+- On the radio: MAIN (or SUB when it transmits) in **RTTY-L** or **RTTY-U**. Shift, mark and polarity are the radio's
+  own RTTY settings.
+- The encoder sends A–Z, 0–9, space and `- ? : ( ) . , ' /` (the characters Baudot has in both its CCITT and US
+  sets); a prosign in angle brackets goes as its letters, other characters are left out.
+- The macros (title up to 8 characters, text up to 120) are edited under the panel's check box in Settings → TX / CW
+  and kept on the board with the CW keyer's. `{call}` is the panel's **To** (a call clicked in a decoder's text fills
+  it), `{mycall}`, `{qth}`, `{name}` and `{rig}` as for CW.
+- It is one TX session from the first piece to 1 s after the last (an estimate: 165 ms a character at 45.45 baud),
+  behind the user account's TX right, the heartbeat, the TX time limit (text longer than the time left is refused) and SWR
+  protection. **STOP**, and every TX stop, sends TX0, which stops the encoder at once.
+
+#### RTTY FSK (DTR / RTS)
+
+With **RTTY transmit → FSK (DTR/RTS)** the board keys the text itself on the radio's Standard COM Port, with no CAT
+delay: 45.45 baud (22 ms bits, 1.5 stop bits), the LTRS / FIGS shifts added (a figure after a space says FIGS again,
+for receivers that unshift on space), LTRS CR LF at the start of each over. **FSK shift** picks the line:
+
+- the shift line (DTR or RTS) must be the radio's **RTTY SHIFT PORT** (RADIO SETTING → MODE RTTY); the board reads
+  that menu and refuses another line. Space asserts the line, mark releases it (POLARITY-TX swaps the tones if they
+  come out reversed);
+- PTT goes on the other line, held for the whole over: set the radio's RTTY PTT to it;
+- between pieces and after the text the carrier stays on mark, until 1 s after the last character; then both lines
+  go low and TX0 follows. Both lines are low whenever no RTTY FSK over runs;
+- the same limits as the radio encoder: MAIN (or SUB when it transmits) in RTTY-L / RTTY-U, the account's TX right, the
+  heartbeat, the TX time limit and SWR protection; STOP and every TX stop drop both lines at once, then TX0. No keyer
+  memory is used.
+
 ### CW keyer panel (paddles and macros)
 
 Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
-board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
+board and a receiver uses the **CW** decoder (with another decoder, or none, it hides; a CW over still sending stops). Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
-middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
+middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
+CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)
@@ -1928,7 +2063,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 - The on-screen paddles show by default on a touch screen (phone, tablet) and are hidden on a PC, where Ctrl left /
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
-- **STOP** empties the board's queue and raises the keying line at once.
+- **STOP** empties the board's queue and raises the keying line at once (with the radio keyer: TX0).
 - The **×** at the right of the free text field (shown while it holds text) clears it, ready for the next text.
 - On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.

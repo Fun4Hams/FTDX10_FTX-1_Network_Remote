@@ -2,14 +2,17 @@
 #pragma once
 /*
  * The web CW keyer's settings (Settings → TX / CW), kept on the board so a phone and a PC share them:
- * the panel shown, speed, keyer mode, paddles reversed, keying line, playout delay, sidetone, macros M1–M8.
+ * the panel shown, speed, keyer mode, paddles reversed, keying line, playout delay, sidetone, macros M1–M8,
+ * and how macros and free text go out: the page's keyer (DTR / RTS) or the FTDX10's own keyer (CAT, a memory 1-5);
+ * also the RTTY keyer panel and its macros M1-M8 (sent by the FTDX10's RTTY encoder, EM / EN, the same memory,
+ * or keyed by the board as FSK on the DTR / RTS lines: shift on one, PTT on the other).
  * GET / POST /cwcfg; its own NVS entry (the 1 KB UI preferences have no room). No I/O here (test/host_cw_keyer).
  */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define CW_CFG_JSON_BYTES   1600   // largest stored or accepted JSON, including the NUL
+#define CW_CFG_JSON_BYTES   3000   // largest stored or accepted JSON, including the NUL
 #define CW_CFG_MACROS       8
 #define CW_CFG_TITLE_MAX    8
 #define CW_CFG_TEXT_MAX     120
@@ -23,8 +26,15 @@ typedef struct {
     uint16_t delay_ms;    // playout delay 100..450, steps of 50
     uint16_t pitch;       // sidetone Hz, 300..1000
     uint8_t vol;          // sidetone volume 0..100
+    bool radio_keyer;     // macros and free text played by the FTDX10's keyer (KM / KY), not on DTR / RTS
+    uint8_t memory;       // the radio's keyer memory used for it, 1..5
     char title[CW_CFG_MACROS][CW_CFG_TITLE_MAX + 1];
     char text[CW_CFG_MACROS][CW_CFG_TEXT_MAX + 1];
+    bool rtty_panel;      // the RTTY keyer panel under the decoders (FTDX10)
+    bool rtty_fsk;        // RTTY keyed by the board on the Standard COM Port (FSK), not the radio's encoder (EM / EN)
+    uint8_t rtty_shift;   // FSK shift line (the radio's RTTY SHIFT PORT): 1 RTS, 2 DTR; PTT on the other line
+    char rtty_title[CW_CFG_MACROS][CW_CFG_TITLE_MAX + 1];
+    char rtty_text[CW_CFG_MACROS][CW_CFG_TEXT_MAX + 1];
 } cw_cfg_t;
 
 void cw_cfg_defaults(cw_cfg_t *cfg);

@@ -88,8 +88,9 @@ int main(void)
     c = base();
     c.yaesu_full = true;
     c.tci_tx = true;
+    c.tx_heartbeat_ds = 30;
     assert(net_cfg_format(&c, out, sizeof(out)) > 0);
-    assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true") &&
+    assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"tx_heartbeat_x10\":30,\"yaesu_full\":true") &&
            strstr(out, "\"tci_tx\":true,\"board_log\":false,\"com_cat\":false,\"com_cat_baud\":0}"));
     assert(strstr(out, "\"rigctl_ro\":false") && strstr(out, "\"yaesu_allow\":\"\""));
     assert(strstr(out, "\"tci_on\":false,\"tci_port\":40001,\"tci_ro\":false,\"tci_allow\":\"\""));

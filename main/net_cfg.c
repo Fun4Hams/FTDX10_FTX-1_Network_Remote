@@ -127,7 +127,8 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
                 "yaesu_allow", "rigctl_ro", "yaesu_ro", "tci_on", "tci_port", "tci_ro", "tci_allow",
                 // Serial menu t, m, s, f, x → TX, b, o, h (the fork owner's request, 2026-12-15)
                 "tx_enabled", "tx_max_seconds", "swr_max_x10", "yaesu_full", "tci_tx", "board_log", "com_cat",
-                "com_cat_baud", "hostname"};
+                "com_cat_baud", "hostname",
+                "tx_heartbeat_x10"};   // serial menu z (upstream's e, 2026-12-16)
             unsigned k = 0;
             while (k < sizeof(keys) / sizeof(keys[0]) && strcmp(key, keys[k])) ++k;
             if (k == sizeof(keys) / sizeof(keys[0]) || (seen & (1u << k))) {
@@ -172,6 +173,7 @@ bool net_cfg_apply_json(const char *json, app_config_t *cfg, char *why, size_t w
                            number == 57600 || number == 115200);
                      if (ok) next.com_cat_baud = number;
                      break;
+            case 28: ok = read_uint(&p, TX_HEARTBEAT_MIN_DS, TX_HEARTBEAT_MAX_DS, &next.tx_heartbeat_ds); break;
             default: ok = read_string(&p, text, sizeof(text)) && (!text[0] || hostname_ok(text));
                      // "" = the default name, as DEFAULT in the serial menu
                      if (ok) strcpy(next.hostname, text[0] ? text : APP_CONFIG_DEFAULT_HOSTNAME);
@@ -204,7 +206,7 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         "\"yaesu_on\":%s,\"yaesu_port\":%u,\"yaesu_trace\":%s,\"yaesu_ro\":%s,\"yaesu_allow\":\"%s\",\"cat_console\":%s,"
         "\"log_udp_ip\":\"%s\",\"log_udp_port\":%u,\"acc_web_on\":%s,\"acc_web_port\":%u,"
         "\"tci_on\":%s,\"tci_port\":%u,\"tci_ro\":%s,\"tci_allow\":\"%s\",\"hostname\":\"%s\","
-        "\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,\"yaesu_full\":%s,\"tci_tx\":%s,"
+        "\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,\"tx_heartbeat_x10\":%u,\"yaesu_full\":%s,\"tci_tx\":%s,"
         "\"board_log\":%s,\"com_cat\":%s,\"com_cat_baud\":%lu}",
         cfg->rigctl_enabled ? "true" : "false", cfg->rigctl_port, cfg->rigctl_debug ? "true" : "false",
         cfg->rigctl_ro ? "true" : "false", cfg->rigctl_allow,
@@ -213,7 +215,7 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         cfg->cat_console ? "true" : "false", cfg->log_udp_ip, cfg->log_udp_port,
         cfg->acc_web_enabled ? "true" : "false", cfg->acc_web_port,
         cfg->tci_enabled ? "true" : "false", cfg->tci_port, cfg->tci_ro ? "true" : "false", cfg->tci_allow, cfg->hostname,
-        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->yaesu_full ? "true" : "false",
+        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->tx_heartbeat_ds, cfg->yaesu_full ? "true" : "false",
         cfg->tci_tx ? "true" : "false", cfg->board_log ? "true" : "false", cfg->com_cat ? "true" : "false",
         (unsigned long)cfg->com_cat_baud);
     return n > 0 && (size_t)n < size ? n : -1;
