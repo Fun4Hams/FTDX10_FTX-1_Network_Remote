@@ -1389,7 +1389,7 @@ static unsigned lwip_sockets_used(void)
 }
 
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
-#define STATUS_JSON_BYTES (1280 + 48 + 80 + 32 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
+#define STATUS_JSON_BYTES (1280 + 96 + 48 + 80 + 32 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
                            MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704 + 240)   // ... + stuck_ends, dram_*, tci, restart
 
@@ -1735,11 +1735,13 @@ static esp_err_t status_handler(httpd_req_t *req)
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tci\":{\"enabled\":%s,\"listening\":%s,\"read_only\":%s,\"port\":%u,\"clients\":%u,"
                       "\"audio_clients\":%u,\"opened\":%u,\"refused\":%u,\"commands\":%u,\"writes\":%u,"
-                      "\"blocks\":%u,\"dropped\":%u,\"last_error\":\"%s\",\"tx_allowed\":%s,\"tx_keyed\":%s,"
+                      "\"blocks\":%u,\"dropped\":%u,\"skips\":%u,\"skipped_ms\":%u,\"stalls\":%u,\"stall_max_ms\":%u,"
+                      "\"last_error\":\"%s\",\"tx_allowed\":%s,\"tx_keyed\":%s,"
                       "\"tx_starts\":%u,\"tx_refused\":%u,\"tx_blocks\":%u,\"tx_last\":\"%s\"}}",
                       tci.enabled ? "true" : "false", tci.listening ? "true" : "false",
                       tci.read_only ? "true" : "false", tci.port, tci.clients, tci.audio_clients, tci.opened,
-                      tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, last_error,
+                      tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, tci.skips,
+                      tci.skipped_ms, tci.stalls, tci.stall_max_ms, last_error,
                       tci.tx_allowed ? "true" : "false", tci.tx_keyed ? "true" : "false", tci.tx_starts,
                       tci.tx_refused, tci.tx_blocks, tx_last);
     }

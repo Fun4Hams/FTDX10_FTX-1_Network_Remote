@@ -950,7 +950,8 @@ number for the port (default **40001**; not 80, 443 or the port of another serve
 - **Receive audio**: `AUDIO_START:0` / `AUDIO_STOP:0`, at 8, 12, 24 or 48 kHz (`AUDIO_SAMPLERATE`), as int16,
   int24, int32 or float32 (`AUDIO_STREAM_SAMPLE_TYPE`, default float32), 1 or 2 channels (`AUDIO_STREAM_CHANNELS`,
   default 2: MAIN left, SUB right on the FTX-1), in the spec's binary blocks with the 64-byte header. It comes from
-  the same USB audio ring as the web listeners. A client more than 0.5 s behind skips ahead (counted as `dropped`).
+  the same USB audio ring as the web listeners. A client more than 0.5 s behind skips to the newest 0.1 s (counted as `skips` and
+  `skipped_ms`); a slow client loses only its own audio, the other clients and TX audio do not wait for it.
 - **At most 4 TCI clients**, beside the web listeners; a fifth is refused at once. A new client is also refused while
   the main internal RAM is below 16 KB, and audio blocks are not sent below 12 KB.
 
@@ -1005,7 +1006,9 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 
 HTTPS `/status` (admin) reports the server under `tci`: enabled, listening, read_only, port, clients,
-audio_clients, opened, refused, commands, writes (sets sent to the radio), blocks, dropped and the last error.
+audio_clients, opened, refused, commands, writes (sets sent to the radio), blocks, dropped (blocks not sent
+because internal RAM was low), skips and skipped_ms (audio lost by clients more than 0.5 s behind), stalls and
+stall_max_ms (a client's send buffer was full, and the longest time: a slow Wi-Fi link or program) and the last error.
 Like NET rigctl, TCI is plain and has no password: use it only on a trusted LAN or over a VPN, and preferably with
 the allowed clients set.
 

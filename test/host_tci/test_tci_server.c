@@ -3,6 +3,7 @@
 // tx.c (whose own state machine host_tx tests): who may key, with what, the TX_CHRONO requests, the TX audio to the
 // voice path, the heartbeat, and every way a transmission ends. Nothing here keys a radio.
 #include <assert.h>
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,21 +54,29 @@ esp_err_t httpd_get_client_list(httpd_handle_t h, size_t *n, int *fds)
 }
 httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t h, int fd) { (void)h; (void)fd; return HTTPD_WS_CLIENT_WEBSOCKET; }
 static bool s_send_fail[32];
+static bool s_limited[32];       // this client's socket takes only s_room bytes more
+static size_t s_room[32];
 static unsigned s_send_calls, s_close_triggers;
-esp_err_t httpd_ws_send_frame_async(httpd_handle_t h, int fd, httpd_ws_frame_t *f)
+static uint8_t s_wire[32][65536];   // the bytes of a frame not complete yet
+static size_t s_wire_n[32];
+static unsigned s_audio[32], s_pongs[32], s_closes[32];
+static bool s_nodelay[32];
+
+/** A whole frame arrived at the client */
+static void got_frame(int fd, unsigned type, const uint8_t *p, size_t len)
 {
-    (void)h;
-    s_send_calls++;
-    if (s_send_fail[fd]) return ESP_FAIL;
     out_t *o = &s_out[fd];
-    if (f->type == HTTPD_WS_TYPE_TEXT) {
-        strncat(o->text, (const char *)f->payload, f->len);
-    } else if (f->type == HTTPD_WS_TYPE_PING) {
+    if (type == HTTPD_WS_TYPE_TEXT) {
+        strncat(o->text, (const char *)p, len);
+    } else if (type == HTTPD_WS_TYPE_PING) {
         o->pings++;
-    } else if (f->type == HTTPD_WS_TYPE_BINARY && f->len == TCI_HEADER_BYTES) {
-        const uint8_t *p = f->payload;
+    } else if (type == HTTPD_WS_TYPE_PONG) {
+        s_pongs[fd]++;
+    } else if (type == HTTPD_WS_TYPE_CLOSE) {
+        s_closes[fd]++;
+    } else if (type == HTTPD_WS_TYPE_BINARY && len == TCI_HEADER_BYTES) {
         uint32_t v[16];
-        for (int i = 0; i < 16; ++i) v[i] = p[4 * i] | p[4 * i + 1] << 8 | p[4 * i + 2] << 16 | (uint32_t)p[4 * i + 3] << 24;
+        for (int i = 0; i < 16; ++i) v[i] = get_le32(p + 4 * i);
         if (v[8] == 0) o->chrono_count_next = 0;   // each transmission counts from 0 (the spec)
         assert(v[6] == TCI_STREAM_TX_CHRONO && v[8] == o->chrono_count_next);
         o->chrono_count_next++;
@@ -75,8 +84,51 @@ esp_err_t httpd_ws_send_frame_async(httpd_handle_t h, int fd, httpd_ws_frame_t *
         o->chrono_frames += v[5] / v[7];
         o->chrono_rate = v[1];
         o->chrono_type = v[2];
+    } else {
+        assert(type == HTTPD_WS_TYPE_BINARY && get_le32(p + 24) == TCI_STREAM_RX_AUDIO);
+        assert(len == TCI_HEADER_BYTES + get_le32(p + 20) * tci_sample_bytes(get_le32(p + 8)));
+        assert(get_le32(p + 32) == s_audio[fd]);   // Stream.count: no block missing or cut
+        s_audio[fd]++;
     }
-    return ESP_OK;
+}
+ssize_t test_send(int fd, const void *data, size_t len, int flags)
+{
+    assert(flags == MSG_DONTWAIT && len > 0);
+    s_send_calls++;
+    if (s_send_fail[fd]) {
+        errno = ECONNRESET;
+        return -1;
+    }
+    if (s_limited[fd]) {
+        if (s_room[fd] == 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        if (len > s_room[fd]) len = s_room[fd];
+        s_room[fd] -= len;
+    }
+    uint8_t *w = s_wire[fd];
+    assert(s_wire_n[fd] + len <= sizeof(s_wire[fd]));
+    memcpy(w + s_wire_n[fd], data, len);
+    s_wire_n[fd] += len;
+    for (;;) {
+        const size_t n = s_wire_n[fd];
+        if (n < 2) break;
+        assert((w[0] & 0xF0) == 0x80 && w[1] <= 126);   // FIN, no mask: the stream is still in step
+        const size_t head = w[1] == 126 ? 4 : 2;
+        if (n < head) break;
+        const size_t body = head == 4 ? (size_t)w[2] << 8 | w[3] : w[1];
+        if (n < head + body) break;
+        got_frame(fd, w[0] & 15, w + head, body);
+        s_wire_n[fd] = n - head - body;
+        memmove(w, w + head + body, s_wire_n[fd]);
+    }
+    return (ssize_t)len;
+}
+int test_setsockopt(int fd, int level, int name, const void *value, socklen_t len)
+{
+    if (level == IPPROTO_TCP && name == TCP_NODELAY && len == sizeof(int)) s_nodelay[fd] = *(const int *)value != 0;
+    return 0;
 }
 esp_err_t httpd_ws_recv_frame(httpd_req_t *r, httpd_ws_frame_t *f, size_t max)
 {
@@ -149,8 +201,16 @@ esp_err_t cat_set_tx_power(unsigned w)
     s_power_w = w;
     return s_remote_tx ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
-const char *web_rx_tap_join(usb_audio_format_t *f) { (void)f; return "No audio in this test"; }
-const rx_ring_t *web_rx_tap_ring(void) { return NULL; }
+static rx_ring_t s_ring;
+static uint8_t s_ring_mem[1500 * 192];   // 1.5 s of 48 kHz stereo, as the board's
+static bool s_have_audio;
+const char *web_rx_tap_join(usb_audio_format_t *f)
+{
+    if (!s_have_audio) return "No audio in this test";
+    *f = (usb_audio_format_t){.sample_rate = 48000, .channels = 2, .subframe_size = 2, .bit_resolution = 16};
+    return NULL;
+}
+const rx_ring_t *web_rx_tap_ring(void) { return &s_ring; }
 bool web_rx_tap_gone(void) { return false; }
 void web_rx_tap_leave(void) {}
 
@@ -216,6 +276,9 @@ static void client_open(int fd)
     assert(s_open((void *)1, fd) == ESP_OK);
     s_fds[s_nfds++] = fd;
     memset(&s_out[fd], 0, sizeof(s_out[fd]));
+    s_wire_n[fd] = 0;
+    s_audio[fd] = 0;
+    assert(s_nodelay[fd]);
 }
 static void client_close(int fd)
 {
@@ -465,12 +528,92 @@ static void test_replace(void)
     for (int fd = 21; fd < 25; ++fd) client_close(fd);
 }
 
+/** 30 ms of the radio's audio, then the tick */
+static void audio_ticks(int n)
+{
+    static uint8_t pcm[30 * 192];
+    while (n-- > 0) {
+        rx_ring_write(&s_ring, pcm, sizeof(pcm));
+        tick(30000);
+    }
+}
+
+/** A client whose socket is full loses only its own audio: no wait, no cut frame, and /status counts it */
+static void test_slow_client(void)
+{
+    static uint8_t b[TCI_HEADER_BYTES + 2 * 4096 * 4];
+    rx_ring_init(&s_ring, s_ring_mem, sizeof(s_ring_mem), 4);
+    s_have_audio = true;
+    g_now_us += TCI_JOIN_RETRY_US;
+    client_open(25);
+    client_open(26);
+    tick(30000);
+    send_text(25, "audio_start:0;");
+    send_text(26, "audio_start:0;");
+    audio_ticks(1);
+    const unsigned a25 = s_audio[25], a26 = s_audio[26];
+    audio_ticks(100);   // 3 s: 144000 frames in blocks of 1024
+    assert(s_audio[25] - a25 >= 140 && s_audio[25] - a25 <= 141 && s_audio[26] - a26 >= 140);
+    assert(tci_stats().skips == 0 && tci_stats().stalls == 0);
+
+    // 25's socket takes 5000 bytes more (a cut block), then nothing for 300 ms; 26 and its TX go on
+    const unsigned b25 = s_audio[25], b26 = s_audio[26];
+    s_limited[25] = true;
+    s_room[25] = 5000;
+    send_text(26, "trx:0,true,tci;");
+    unsigned phase = 0;
+    for (int i = 0; i < 10; ++i) {
+        audio_ticks(1);
+        const size_t len = tx_block(b, 1440, &phase);
+        send_bin(26, HTTPD_WS_TYPE_BINARY, b, len);
+    }
+    assert(s_audio[25] == b25 && s_wire_n[25] == 5000 && s_audio[26] - b26 >= 14);
+    assert(s_tx.phase == TX_KEYED && tci_stats().stalls == 1);
+    // Its ping during that: the pong waits behind the cut block
+    send_bin(25, HTTPD_WS_TYPE_PING, (uint8_t *)"x", 1);
+    assert(s_pongs[25] == 0);
+    s_limited[25] = false;
+    audio_ticks(1);
+    // Under 0.5 s: everything arrives late, nothing is lost
+    assert(s_pongs[25] == 1 && s_audio[25] - b25 >= s_audio[26] - b26 - 1 && tci_stats().skips == 0);
+    assert(tci_stats().stall_max_ms >= 270 && tci_stats().stall_max_ms <= 330);
+    send_text(26, "trx:0,false;");
+
+    // 900 ms: skipped to the newest 100 ms and counted, once the lag passes 500 ms; 26 loses nothing
+    const unsigned c25 = s_audio[25], c26 = s_audio[26];
+    s_limited[25] = true;
+    s_room[25] = 100;
+    audio_ticks(30);
+    s_limited[25] = false;
+    audio_ticks(2);
+    assert(s_audio[26] - c26 >= 44 && s_audio[25] > c25 && s_audio[25] - c25 < 30);
+    assert(tci_stats().skips >= 1 && tci_stats().skipped_ms >= 400 && tci_stats().skipped_ms <= 900);
+
+    // Nothing at all for 5 s: closed, once
+    s_limited[25] = true;
+    s_room[25] = 0;
+    s_close_triggers = 0;
+    audio_ticks(200);
+    assert(s_close_triggers == 1 && s_audio[26] - c26 >= 320);
+    client_close(25);
+    s_limited[25] = false;
+
+    // A close frame is answered and ends the session
+    s_in = (httpd_ws_frame_t){.type = HTTPD_WS_TYPE_CLOSE, .payload = (uint8_t *)"\x03\xe8", .len = 2};
+    httpd_req_t r = {.fd = 26};
+    assert(s_handler(&r) == ESP_FAIL && s_closes[26] == 1);
+    client_close(26);
+    tick(30000);
+    s_have_audio = false;
+}
+
 int main(void)
 {
     assert(tci_start() == ESP_OK && s_tci && s_tci->tx_cfg);
     test_audio_tx();
     test_ends();
     test_replace();
+    test_slow_client();
     printf("host_tci server: OK\n");
     return 0;
 }

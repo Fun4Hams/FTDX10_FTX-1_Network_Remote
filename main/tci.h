@@ -20,6 +20,8 @@ typedef struct {
     unsigned port;
     unsigned clients, audio_clients;
     unsigned opened, refused, commands, writes, blocks, dropped;
+    unsigned skips, skipped_ms;    // a client more than 0.5 s behind skipped to the newest audio; what that lost
+    unsigned stalls, stall_max_ms; // a client's socket was full (slow link or program); the longest time
     bool tx_allowed, tx_keyed;     // TCI transmit set (and not read-only); a client keys now
     unsigned tx_starts, tx_refused, tx_blocks;
     char tx_last[64];              // why the last TCI transmit was refused or ended

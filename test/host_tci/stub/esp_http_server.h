@@ -33,6 +33,7 @@ typedef struct {
     int method;
     esp_err_t (*handler)(httpd_req_t *);
     bool is_websocket;
+    bool handle_ws_control_frames;
 } httpd_uri_t;
 #define ESP_HTTPD_DEF_CTRL_PORT 32768
 #define HTTPD_DEFAULT_CONFIG() ((httpd_config_t){.server_port = 80})
@@ -43,7 +44,6 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t h, const httpd_uri_t *u);
 esp_err_t httpd_queue_work(httpd_handle_t h, httpd_work_fn_t fn, void *arg);
 esp_err_t httpd_get_client_list(httpd_handle_t h, size_t *n, int *fds);
 httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t h, int fd);
-esp_err_t httpd_ws_send_frame_async(httpd_handle_t h, int fd, httpd_ws_frame_t *f);
 esp_err_t httpd_ws_recv_frame(httpd_req_t *r, httpd_ws_frame_t *f, size_t max);
 int httpd_req_to_sockfd(httpd_req_t *r);
 esp_err_t httpd_sess_trigger_close(httpd_handle_t h, int fd);
