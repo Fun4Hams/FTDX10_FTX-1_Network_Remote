@@ -6,7 +6,7 @@
 const CW_SAMPLE_RATE = 9600;
 const CW_PREFS_KEY = 'ftx1.cw';
 const CW_MAX_TEXT = 6000;   // characters kept per panel
-const CW_STREAMS = { gap: 'Pauses', fast: 'Rapid', normal: 'Normal', precise: 'Precise' };
+const CW_STREAMS = { gap: 'Pauses', stitch: 'Stitch', fast: 'Rapid', normal: 'Normal', precise: 'Precise' };
 const cwSettings = { model: 'narrow', auto: true, pitch: 700, rig: true, stream: 'gap', repair: true, on: [false, false] };
 try {
   const saved = JSON.parse(localStorage.getItem(CW_PREFS_KEY) || '{}');
@@ -41,7 +41,8 @@ const cwChans = ['Main', 'Sub'].map((name, idx) => {
     hz: null,       // tone being decoded, from the last result
     fixedHz: null,  // tone chosen by a click on this receiver's scope (see cwPickTone)
     rxFreq: 0,      // receiver frequency and mode last kept by cwTrackRx (0 / '' = none yet)
-    rxMode: ''
+    rxMode: '',
+    qsyBreak: false // a QSY was sent to the worker: the sender score restarts at its line break
   };
 });
 // What the decoder is doing, shown inside the panels (the status word in the header is easy to miss)
@@ -71,7 +72,11 @@ function cwOnMessage(m) {
     const nearBottom = c.box.scrollHeight - c.box.scrollTop - c.box.clientHeight < 24;
     let done = c.raw;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
-    if (m.commit) done += (done && !/\s$/.test(done) ? ' ' : '') + m.commit;
+    // After a QSY the worker first confirms the old station's last characters, then breaks the line: the
+    // sender score starts at that break, so they do not count for the new station
+    if (m.brk && c.qsyBreak) { c.qsyBreak = false; decResetCall(c.idx, done); }
+    // join: Stitch confirms character by character, so a commit may continue the last word
+    if (m.commit) done += (done && !/\s$/.test(done) && !m.join ? ' ' : '') + m.commit;
     if (done.length > CW_MAX_TEXT) {
       const trimmed = done.length - CW_MAX_TEXT;
       done = done.slice(trimmed);
@@ -79,7 +84,7 @@ function cwOnMessage(m) {
     }
     c.raw = done;
     cwRender(c);
-    c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) ? ' ' : '') + m.pending : '';
+    c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) && !m.pjoin ? ' ' : '') + m.pending : '';
     c.hz = m.hz || null;
     cwShowTone(c);
     cwShowInfo();
@@ -166,6 +171,7 @@ function cwQsy(idx) {
   if (!cwReady || !cwSettings.on[idx] || !cwWorker) return;
   const c = cwChans[idx];
   decResetCall(idx, c.raw);
+  c.qsyBreak = true;         // and again at the worker's line break, after the old station's last text
   c.fixedHz = null;          // a tone chosen on the scope belonged to the old station
   c.hz = null;
   c.pendingEl.textContent = '';
@@ -273,7 +279,7 @@ cwPitchInput.addEventListener('change', () => {
 });
 cwChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => cwSetTone(c.idx, null));
-  c.clearBtn.addEventListener('click', () => { c.raw = ''; c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.raw = ''; c.qsyBreak = false; c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
 });
 
 // 4th-order Butterworth low-pass (two biquads) against aliasing, then linear interpolation to 9600 Hz

@@ -181,14 +181,41 @@ static int64_t s_last_set_notch_us[2];       // [MAIN, SUB]: last local BP write
 static int64_t s_last_set_main_vol_us;
 static int64_t s_last_set_sub_vol_us;
 static atomic_uint s_rigctl_results[2];  // one completion slot per TCP client
-// Yaesu CAT full access: one command at a time goes to the radio as is; its answer waits here for the server
+// Yaesu CAT full access and the network keyer reads: each client's command goes to the radio as is; its answer
+// waits here for the server, in the slot of its ticket. One slot for all made a second client's command (two
+// TCP clients, the COM port, the server's own TX0) take over the first one's wait, which then got "?;".
+// Each source waits for one answer at a time (2 TCP clients, the COM port, the server's TX0) and the command queue
+// is first in, first out: a waiting ticket sees at most 3 newer ones before its answer. 6 leave room (104 B each).
+#define PASS_SLOTS 6
 static portMUX_TYPE s_pass_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
     unsigned ticket;
     int state;                          // 0 waiting, 1 done, -1 not sent
     char reply[CAT_PASS_REPLY_MAX];
-} s_pass;
+} s_pass[PASS_SLOTS];
 static unsigned s_pass_next;
+
+/* A new ticket and its slot, waiting (caller holds s_pass_mux) */
+static unsigned pass_begin_locked(void)
+{
+    if (++s_pass_next == 0) ++s_pass_next;
+    const unsigned t = s_pass_next;
+    s_pass[t % PASS_SLOTS].ticket = t;
+    s_pass[t % PASS_SLOTS].state = 0;
+    s_pass[t % PASS_SLOTS].reply[0] = '\0';
+    return t;
+}
+
+/* The radio's answer for a ticket; ignored once its slot went to a newer ticket */
+static void pass_finish(unsigned ticket, int state, const char *reply)
+{
+    taskENTER_CRITICAL(&s_pass_mux);
+    if (s_pass[ticket % PASS_SLOTS].ticket == ticket) {
+        s_pass[ticket % PASS_SLOTS].state = state;
+        strlcpy(s_pass[ticket % PASS_SLOTS].reply, reply, sizeof(s_pass[0].reply));
+    }
+    taskEXIT_CRITICAL(&s_pass_mux);
+}
 static QueueHandle_t s_cmd_queue;      // queued commands to send over CAT
 
 /* The writes that are allowed only from one authenticated web action. A command needing one is queued with
@@ -203,7 +230,7 @@ typedef enum {
     CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
     CAT_AUTH_PASSTHROUGH,   // Yaesu CAT full access (serial menu f): any command, as the network program sent it
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
-    CAT_AUTH_KEYER,     // FTDX10 radio keyer: KS / KM write and KY, only from the web CW keyer's session
+    CAT_AUTH_KEYER,     // radio keyer (FTDX10, FTX-1 CW): KS / KM write and KY, only from the web CW keyer's session
 } cat_auth_t;
 
 // RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
@@ -227,7 +254,7 @@ static char s_po_console[64];                            // a console line waiti
 static volatile int64_t s_po_hold_until;
 
 typedef struct {
-    char cmd[32];
+    char cmd[56];         // Yaesu CAT full access: up to a keyer memory write, KMn + 50 characters + "};"
     cat_auth_t auth;
     unsigned ticket;
     unsigned session;
@@ -384,7 +411,7 @@ static bool s_rx_after_em;             // the last packet was an EM answer ended
 static portMUX_TYPE s_query_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef enum { QUERY_TIMEOUT, QUERY_ANSWER, QUERY_REJECTED, QUERY_FAILED } query_result_t;
 static struct {
-    char command[33];
+    char command[56];          // up to a Yaesu CAT full-access keyer memory write (CAT_PASS_CMD_MAX + 1)
     char answer[RX_BUF_BYTES];
     query_result_t result;
     bool waiting;
@@ -655,7 +682,7 @@ static bool cat_usb_ready(void)
 #define CAT_CMD_MAX_BYTES   12      // longest allowed command: "FA" + 9 digits + ";"
 #define CAT_KM_MAX_BYTES    (4 + CAT_KEYER_TEXT_MAX + 1)   // radio keyer memory: "KM" n, 50 characters, "}", ";"
 #define CAT_TX_MAX_CMDS     16      // commands in one internal batch
-#define CAT_PASS_CMD_MAX    31      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
+#define CAT_PASS_CMD_MAX    55      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
 #define PASS_ANSWER_MS      250     // a command that answers nothing in this time was a write
 #define USB_OUT_LEVEL_MAX   100U    // P4 of the EX item = 000 - 100
 // Audio level sent to the PC, applied whenever a receiver is in DATA-USB. 100 gives the FT8 decoder the
@@ -802,17 +829,19 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
-    case CAT_TWO('K', 'M'):         // FTDX10 keyer memory 1-5: read; write only for the web radio keyer
-        if (rig->rig != CAT_RIG_FTDX10 || p[0] < '1' || p[0] > '5') return false;
+    case CAT_TWO('K', 'M'):         // keyer memory 1-5 (FTDX10, FTX-1): read; write only for the web radio keyer
+        if ((rig->rig != CAT_RIG_FTDX10 && rig->rig != CAT_RIG_FTX1) || pl < 1 || p[0] < '1' || p[0] > '5') return false;
         if (pl == 1) return ctl;
         if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
         for (size_t i = 1; i < pl; ++i) {
             if (p[i] < ' ' || p[i] > '~') return false;
         }
         return true;
-    case CAT_TWO('K', 'Y'):         // FTDX10: play keyer memory 1-5 (6-A), only inside the web CW keyer's session
-        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
-               atomic_load(&s_cw_session) && pl == 1 && strchr("6789A", p[0]) != NULL;
+    case CAT_TWO('K', 'Y'):         // play keyer memory 1-5, only inside the web CW keyer's session
+        // FTDX10: KY6-KYA (the text memories). FTX-1 (owner, 2026-12-25): KY0 + 1-5, P1 0 = CW TEXT memory
+        return auth == CAT_AUTH_KEYER && app_config_tx_enabled() && atomic_load(&s_cw_session) &&
+               ((rig->rig == CAT_RIG_FTDX10 && pl == 1 && strchr("6789A", p[0]) != NULL) ||
+                (rig->rig == CAT_RIG_FTX1 && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5'));
     case CAT_TWO('E', 'M'):         // FTDX10 RTTY message memory 1-5 (P1 0): read; write only for the web RTTY keyer
         if (rig->rig != CAT_RIG_FTDX10 || pl < 2 || p[0] != '0' || p[1] < '1' || p[1] > '5') return false;
         if (pl == 2) return ctl;
@@ -824,8 +853,9 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
     case CAT_TWO('E', 'N'):         // FTDX10: send RTTY message memory 1-5, only inside the web keyer's session
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
                atomic_load(&s_cw_session) && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5';
-    case CAT_TWO('K', 'S'):         // keyer speed 4-60 WPM, set by the web radio keyer
-        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && pl == 3 && all_digits(p, 3) &&
+    case CAT_TWO('K', 'S'):         // keyer speed: read; set 4-60 WPM only by the web radio keyer
+        if (pl == 0) return ctl;
+        return auth == CAT_AUTH_KEYER && (rig->rig == CAT_RIG_FTDX10 || rig->rig == CAT_RIG_FTX1) && pl == 3 && all_digits(p, 3) &&
                digits_value(p, 3) >= 4 && digits_value(p, 3) <= 60;
     case CAT_TWO('R', 'F'):         // roofing filter: read, or set P2 1 12 kHz, 2 3 kHz, 4 500 Hz, 5 300 Hz
         return ctl && rig->roofing && p[0] == '0' &&
@@ -944,15 +974,16 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && rig->dnr_max && is_rx_side(rig, p[0]) &&
                (pl == 1 || (pl == 7 && p[1] == '0' && (p[2] == '+' || p[2] == '-') && all_digits(p + 3, 4) &&
                             digits_value(p + 3, 4) <= 1200 && digits_value(p + 3, 4) % 20 == 0));
-    case CAT_TWO('S', 'S'):         // spectrum scope (FTDX10): only SPAN (P2 = 5) and LEVEL (P2 = 4)
-        if (!ctl || !rig->scope_span || p[0] != '0') {
+    case CAT_TWO('S', 'S'):         // spectrum scope: only SPAN (P2 = 5) and LEVEL (P2 = 4)
+        // The FTX-1 has the same SS (its CAT manual, 2025), its SPAN from 2 (5 kHz): allowed for it too
+        if (!ctl || !(rig->scope_span || rig->rig == CAT_RIG_FTX1) || p[0] != '0') {
             return false;
         }
         if (pl == 2) {
             return p[1] == '4';                      // read the LEVEL
         }
-        if (pl == 7 && p[1] == '5') {                // SPAN 0-9 (1 kHz - 1 MHz), P4-P7 fixed 0
-            return p[2] >= '0' && p[2] <= '9' && memcmp(p + 3, "0000", 4) == 0;
+        if (pl == 7 && p[1] == '5') {                // SPAN FTDX10 0-9 (1 kHz - 1 MHz), FTX-1 2-9; P4-P7 fixed 0
+            return p[2] >= (rig->rig == CAT_RIG_FTX1 ? '2' : '0') && p[2] <= '9' && memcmp(p + 3, "0000", 4) == 0;
         }
         return pl == 7 && p[1] == '4' && scope_level_valid(p + 2);   // LEVEL -30.0 .. +30.0 dB
     case CAT_TWO('B', 'P'): {       // manual notch: kind 0 = ON/OFF, kind 1 = frequency in 10 Hz steps
@@ -1234,8 +1265,10 @@ static void update_poll_rejections(const char *cmd, query_result_t result, bool 
 }
 
 /** One outstanding read at a time; consume only its matching response or a rejection. */
+// client: a network CAT client's command (cat_passthrough / cat_net_read_send), logged as a command and not
+// counted against the board's own polls
 static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
-                                 unsigned wait_ms, bool keyed, cat_auth_t auth)
+                                 unsigned wait_ms, bool keyed, cat_auth_t auth, bool client)
 {
     taskENTER_CRITICAL(&s_query_mux);
     strlcpy(s_query.command, cmd, sizeof(s_query.command));
@@ -1244,7 +1277,7 @@ static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *o
     s_query.waiting = true;
     taskEXIT_CRITICAL(&s_query_mux);
     ulTaskNotifyTake(pdTRUE, 0);
-    const bool sent = cat_tx_kind(dev, cmd, auth == CAT_AUTH_PASSTHROUGH ? CAT_LOG_CMD : CAT_LOG_POLL, keyed, auth) == ESP_OK;
+    const bool sent = cat_tx_kind(dev, cmd, client ? CAT_LOG_CMD : CAT_LOG_POLL, keyed, auth) == ESP_OK;
     if (sent) {
         const int64_t deadline = esp_timer_get_time() + wait_ms * 1000LL;
         for (;;) {
@@ -1262,14 +1295,14 @@ static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *o
     const bool transient = s_query.transition_reject;
     s_query.waiting = false;
     taskEXIT_CRITICAL(&s_query_mux);
-    if (auth != CAT_AUTH_PASSTHROUGH) update_poll_rejections(cmd, result, transient);
+    if (!client) update_poll_rejections(cmd, result, transient);
     return result;
 }
 
 static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
                             unsigned wait_ms, bool keyed)
 {
-    return query_auth(dev, cmd, out, out_size, wait_ms, keyed, CAT_AUTH_NONE);
+    return query_auth(dev, cmd, out, out_size, wait_ms, keyed, CAT_AUTH_NONE, false);
 }
 
 /* Yaesu CAT full access: send one command as is and keep what the radio answers (nothing for a write) */
@@ -1277,15 +1310,10 @@ static void run_passthrough(cdc_acm_dev_hdl_t dev, const cat_cmd_item_t *item)
 {
     char answer[RX_BUF_BYTES];
     const query_result_t result = query_auth(dev, item->cmd, answer, sizeof(answer), PASS_ANSWER_MS, false,
-                                             CAT_AUTH_PASSTHROUGH);
-    taskENTER_CRITICAL(&s_pass_mux);
-    if (s_pass.ticket == item->ticket) {
-        s_pass.state = result == QUERY_FAILED ? -1 : 1;
-        if (result == QUERY_ANSWER) strlcpy(s_pass.reply, answer, sizeof(s_pass.reply));
-        else if (result == QUERY_REJECTED) strlcpy(s_pass.reply, "?;", sizeof(s_pass.reply));
-        else s_pass.reply[0] = '\0';   // a write: the radio answers nothing
-    }
-    taskEXIT_CRITICAL(&s_pass_mux);
+                                             item->auth, true);
+    // A write: the radio answers nothing
+    pass_finish(item->ticket, result == QUERY_FAILED ? -1 : 1,
+                result == QUERY_ANSWER ? answer : result == QUERY_REJECTED ? "?;" : "");
 }
 
 static void publish(bool connected, int busy, int s_main, int s_sub,
@@ -2214,7 +2242,11 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
         err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
     }
     if (err == ESP_OK) {
-        snprintf(cmd, sizeof(cmd), "KY%c;", "6789A"[m - 1]);   // 6-A: the text memories 1-5 (1-5 are voice-keyed)
+        if (s_rig->rig == CAT_RIG_FTX1) {
+            snprintf(cmd, sizeof(cmd), "KY0%u;", m);              // FTX-1: P1 0 = CW TEXT memory, P2 1-5
+        } else {
+            snprintf(cmd, sizeof(cmd), "KY%c;", "6789A"[m - 1]);   // 6-A: the text memories 1-5 (1-5 are voice-keyed)
+        }
         err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
     }
     taskENTER_CRITICAL(&s_keyer_mux);
@@ -2909,8 +2941,9 @@ const char *cat_keyer_error(int64_t keyed_at, bool rtty)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
-    if (s_state.rig != CAT_RIG_FTDX10) {
-        reason = "The radio keyer works on the FTDX10 only";
+    if (s_state.rig != CAT_RIG_FTDX10 && (rtty || s_state.rig != CAT_RIG_FTX1)) {
+        // CW: FTDX10 and FTX-1 (owner, 2026-12-25); RTTY (EM / EN): the FTX-1 has none
+        reason = rtty ? "The RTTY keyer works on the FTDX10 only" : "The radio keyer works on the FTDX10 and the FTX-1 only";
     } else if (rtty) {
         reason = tx_mode_error_locked(keyed_at, TX_MODE_RTTY);
     } else if (s_state.bk_in < 0) {
@@ -3716,24 +3749,16 @@ int cat_rigctl_result(unsigned ticket)
     return (result >> 2) == ticket ? ((result & 3u) == 1u ? 1 : -1) : 0;
 }
 
-esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
+/** One network client command to the radio, its answer kept for cat_passthrough_result (already checked) */
+static esp_err_t pass_queue(const char *cmd, cat_auth_t auth, unsigned *ticket)
 {
-    const size_t len = cmd ? strlen(cmd) : 0;
-    if (!app_config_yaesu_full()) return ESP_ERR_NOT_SUPPORTED;
-    if (len >= sizeof(((cat_cmd_item_t *)0)->cmd) || !cat_cmds_allowed(cmd, 1, CAT_AUTH_PASSTHROUGH)) {
-        return ESP_ERR_INVALID_ARG;
-    }
     if (!s_cmd_queue || atomic_load(&s_link_starting) || s_disconnected || cat_tx_requested()) {
         return ESP_ERR_INVALID_STATE;
     }
     taskENTER_CRITICAL(&s_pass_mux);
-    if (++s_pass_next == 0) ++s_pass_next;
-    s_pass.ticket = s_pass_next;
-    s_pass.state = 0;
-    s_pass.reply[0] = '\0';
-    const unsigned t = s_pass.ticket;
+    const unsigned t = pass_begin_locked();
     taskEXIT_CRITICAL(&s_pass_mux);
-    cat_cmd_item_t item = {.auth = CAT_AUTH_PASSTHROUGH, .ticket = t, .passthrough = true,
+    cat_cmd_item_t item = {.auth = auth, .ticket = t, .passthrough = true,
                            .session = atomic_load(&s_cat_session), .expires_us = esp_timer_get_time() + 2000000,
                            .rig = s_rig->rig};
     strlcpy(item.cmd, cmd, sizeof(item.cmd));
@@ -3743,11 +3768,36 @@ esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
     return ESP_OK;
 }
 
+esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
+{
+    const size_t len = cmd ? strlen(cmd) : 0;
+    if (!app_config_yaesu_full()) return ESP_ERR_NOT_SUPPORTED;
+    if (len >= sizeof(((cat_cmd_item_t *)0)->cmd) || !cat_cmds_allowed(cmd, 1, CAT_AUTH_PASSTHROUGH)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return pass_queue(cmd, CAT_AUTH_PASSTHROUGH, ticket);
+}
+
+bool cat_net_read(const char *cmd)
+{
+    // Owner, 2026-12-25: the keyer speed and the keyer memories, read by CW programs (e.g. CWKey / HfSunSdr)
+    const bool ks = cmd && !strcmp(cmd, "KS;");
+    const bool km = cmd && strlen(cmd) == 4 && cmd[0] == 'K' && cmd[1] == 'M' && cmd[2] >= '1' && cmd[2] <= '5' &&
+                    cmd[3] == ';';
+    return (ks || km) && cat_cmds_allowed(cmd, 1, CAT_AUTH_NONE);
+}
+
+esp_err_t cat_net_read_send(const char *cmd, unsigned *ticket)
+{
+    if (!cat_net_read(cmd)) return ESP_ERR_INVALID_ARG;
+    return pass_queue(cmd, CAT_AUTH_NONE, ticket);
+}
+
 int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
 {
     taskENTER_CRITICAL(&s_pass_mux);
-    const int state = s_pass.ticket == ticket ? s_pass.state : -1;
-    if (state == 1 && reply) strlcpy(reply, s_pass.reply, size);
+    const int state = ticket && s_pass[ticket % PASS_SLOTS].ticket == ticket ? s_pass[ticket % PASS_SLOTS].state : -1;
+    if (state == 1 && reply) strlcpy(reply, s_pass[ticket % PASS_SLOTS].reply, size);
     taskEXIT_CRITICAL(&s_pass_mux);
     return state;
 }
