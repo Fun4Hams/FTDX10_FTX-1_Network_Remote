@@ -935,6 +935,9 @@ How the board answers:
   radio's exact format (`IF;` is 28 bytes on the FTDX10 and 30 on the FTX-1). They add no traffic
   on the radio's CAT port. The CW pitch (`KP;`) is read by the board every 5 s anyway (the page's CW
   decoder uses it, see RIG), whether the server is enabled or not. Unknown reads get `?;`, as from the radio.
+- The keyer speed (`KS;`) and the keyer memories (`KM1;` to `KM5;`, FTDX10 and FTX-1) are read from the radio when
+  a program asks (CW programs show them), one at a time, and the radio's answer is passed back. Only these reads:
+  setting the speed or a memory (`KS020;`, `KM1…;`) and playing a memory (`KY`) stay refused without full access.
 - OmniRig's FTDX10 profile polls `VS;`, `FT;`, `TX;`, `MD0;`, `IF;`, `FA;`, `FB;` and `KP;` in
   every cycle. A wrong reply length there makes OmniRig (and CW Skimmer) flip between on-line
   and off-line.
@@ -963,6 +966,9 @@ program that keyed the radio disconnects. While the web TX panel itself transmit
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
 counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed clients set
 (`j`) on a trusted network.
+A keyer memory write (`KMn<text>};` for CW, `EM0n<text>;` for RTTY, up to the radio's 50 characters) reaches the
+radio exactly as the program sent it, spaces and letter case of the text included; elsewhere spaces and line
+breaks typed in a terminal are dropped and commands go in upper case. `KY6;` … `KYA;` and `EN0n;` go unchanged.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.
@@ -1303,7 +1309,8 @@ weak, fading and noisy CW, which copies well below the level where classic decod
 listens: it never keys the radio and sends no CAT command.
 
 - Text appears word by word; the last word, still uncertain, is shown in grey
-  until it is confirmed. A new station or the end of a transmission starts a new line. `CLEAR` empties the panel.
+  until it is confirmed. A new station or the end of a transmission starts a new line; the grey text of the old
+  station is confirmed at the end of its own line first. `CLEAR` empties the panel.
 - Callsigns recognized by the HamCallsign rules are marked directly in the confirmed (white) text: green means the callsign is in `MASTER.SCP`, gold means a valid format not found there (possibly a decoding error), and orange means your own callsign. The current sender is additionally **bold**, using the existing `DE` / `CQ` / repeat / recency score over at most the last 400 confirmed characters since QSY, decoder change or `CLEAR`. Provisional grey text is never marked. Tokens such as `599`, `5NN`, `73` and `QTH` remain plain text.
 - **FIX** (on by default, saved in this browser) shows the confirmed text repaired, as the CwDecoder app does: words the model glued are split (`CQDEF6` → `CQ DE F6`, `5NNTU` → `5NN TU`), a callsign it broke is joined (`F6 BI I` → `F6BII`, `YO9 VA` → `YO9VA`), and a callsign one letter away from one repeated at least twice around it is replaced by that one (`F6BII F6BII PF6BII` → `F6BII F6BII F6BII`). A callsign in `MASTER.SCP` is never replaced, and common CW words (`R`, `TU`, `5NN`…) are never glued into a callsign. Display only: the decoded text is kept as it came, and FIX off shows it unchanged.
 - Hover a marked callsign for its country, continent, CQ / ITU zones and recognition status, plus the click / double-click instructions. Click copies the full callsign and briefly shows `COPIED`; double-click opens QRZ.com by the home call (for example `DL/YO9VA/P` opens `YO9VA`). The board itself never contacts QRZ.com.
@@ -1314,6 +1321,13 @@ listens: it never keys the radio and sends no CAT command.
 - **Stream**: how the text is confirmed (the same for MAIN and SUB, kept in this browser).
   - `Pauses` (default): every second the decoder re-decodes all the audio not confirmed yet (up to 30 s)
     and confirms the text at the gaps between words.
+  - `Stitch`: the way the DeepCW models' author decodes a stream (deepcw-engine's reference decoder), also used
+    by CWKey. Every second a window of at most 12 s (with 4 s already confirmed before it) is decoded; the
+    model's probabilities from all the windows that saw a moment are averaged, each window counting less near
+    its edges, and every character is confirmed about 2 s after it was sent, letter by letter. A pause of
+    about 2 s between two characters is a word space even when the model put none, and a pause of 3 s ends
+    the transmission: the next one starts a new line. On weak signals it made fewer errors than Pauses in
+    our tests (synthetic CW, -9 dB in 2.5 kHz, 28 WPM: 6 % against 13 %), for about 1.5 times the computing.
   - `Rapid` / `Normal` / `Precise`: overlapping windows. A fixed 12 s window is decoded every 2 / 4 / 8 s,
     each piece of audio only once. Where two windows overlap their characters are matched in time and the
     more confident copy is kept, so a character cut by the edge of one window is read from its neighbour.
@@ -1328,7 +1342,7 @@ listens: it never keys the radio and sends no CAT command.
     The grey text (the words not confirmed yet) is refreshed every 2 s, from just before the confirmed
     part to the end of the audio. The last word of a transmission is confirmed about 3 s after the signal stops.
     Changing between Rapid, Normal and Precise applies from the next window without losing text; changing
-    between Pauses and the windows confirms the pending text and starts afresh.
+    between Pauses, Stitch and the windows confirms the pending text and starts afresh.
 - **AUTO** (narrow model): follows the strongest CW tone between 300 and 1200 Hz and shows it next to the title.
   With AUTO off, the tone in **Hz** is decoded, normally the radio's CW pitch (700 Hz by default). Narrow the
   radio's filter around the station for the best copy.
@@ -1343,7 +1357,8 @@ listens: it never keys the radio and sends no CAT command.
   badge next to the title is outlined. Click the badge, or AUTO, to go back to AUTO / Hz. On the FTDX10's ACC
   scope a click still tunes the radio.
 - Changing frequency (by 150 Hz or more), mode or VFO starts a new line and drops the audio of the old
-  frequency; a tone chosen on the scope is released. Fine tuning of a few tens of Hz keeps the line.
+  frequency; a tone chosen on the scope is released. The sender score starts on the new line, so the old
+  station's last callsign is not marked as the new sender. Fine tuning of a few tens of Hz keeps the line.
 - The settings, and which receivers use CW, are kept in this browser (`localStorage`).
 - Like FT8, it works on the audio the page is playing: on a phone, when the page goes to the background, it pauses.
 
@@ -1582,7 +1597,7 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
 - **STEP** (each receiver) goes back to the mode's default on every mode change, on the page or on the radio:
   CW 10 Hz, SSB and DATA 100 Hz, AM 1 kHz, FM 12.5 kHz. A step chosen by hand holds until the mode changes.
 - **ZIN**, next to STEP on each receiver, sends CW AUTO ZERO IN (`ZI0;` MAIN, `ZI1;` SUB): the radio tunes that receiver onto the CW signal, as its own ZIN key does. It is enabled only while that receiver is in CW (CW-U / CW-L). The FTDX10 has one receiver, so only `ZI0;` is allowed there, whichever VFO is active. ZI is set only and cannot key the radio.
-  For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
+  For `SS` only the scope SPAN (`SS05` + 0–9 + `0000` on the FTDX10, 2–9 on the FTX-1) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
   Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio and the TX setting (and comes only from the web TX panel). The allow-list always permits `TX0;` to release PTT.
   The ordinary CAT endpoint has no PTT operation.
 - **CAT console** (off by default: enable it with **k** in the serial menu, then save with 6). The CAT LOG
@@ -1978,12 +1993,13 @@ between overs and checked when an over starts. A key-down
 longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
 TX time left or than 512 elements.
 
-### Radio keyer (FTDX10, CAT)
+### Radio keyer (FTDX10, FTX-1, CAT)
 
-With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10)**, the macros and the free text are played by
-the FTDX10's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
+With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10 / FTX-1)**, the macros and the free text are played by
+the radio's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
 spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
-and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
+and plays it (`KS` speed, `KM{n}{text}};`, then `KY`: `KY6`–`KYA` on the FTDX10, `KY0{n}` (CW TEXT memory) on the
+FTX-1), one piece after the other. The radio keys itself, so the CW
 is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
 and writes it back once the session has ended and the radio is in RX again, then reads it once more to check it (up to
 three tries). A memory that does not answer the read is not overwritten: nothing is sent. The paddles always use DTR / RTS, as above; touching a paddle
@@ -1995,7 +2011,8 @@ stops the text.
 - It is one TX session from the first piece to 1 s after the last, behind the user account's TX right (Connect TX), the heartbeat, the
   TX time limit (text longer than the time left is refused) and SWR protection. **STOP**, and every TX stop,
   sends TX0, which stops the radio's keyer at once.
-- **Training** plays the sidetone only. On an FTX-1 the page refuses it (the FTX-1 keeps the page keyer).
+- **Training** plays the sidetone only.
+- The RTTY keyer below stays FTDX10 only: the FTX-1 has no `EM` / `EN`.
 
 ### RTTY keyer (FTDX10, CAT)
 
@@ -2040,7 +2057,7 @@ Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box t
 board and a receiver uses the **CW** decoder (with another decoder, or none, it hides; a CW over still sending stops). Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
-CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay
+CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-ftx-1-cat) on the FTDX10 or the FTX-1) and its keyer memory, the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)
@@ -2189,6 +2206,17 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   on a phone may close the page while the screen is off and load it again when the screen comes on: the
   statistics of the stream that was playing are kept in that tab, the first Play after the reload goes on with
   them (within an hour), and a **Page reloads** row counts these reloads.
+- The device's own audio output can stand still while the stream goes on (seen on a Windows PC: nothing heard for
+  minutes, the board and the network fine, **This device's audio clock** far off, e.g. −36000 ppm). When the page's
+  audio clock does not move for 2 s while audio arrives, the page resumes it and, if it stays still, opens the
+  output again (a new audio context; the stream reconnects into it, at most once every 10 s). Settings → Audio then
+  shows an **Audio output stalls** row: how many, the longest, and how many times the output was opened again.
+- Chrome can freeze a page it takes for inactive (a minimized window, Memory Saver / Energy Saver), most of all
+  while the radio is quiet: the page then plays out what it had and goes silent until Chrome lets it run again. The
+  page notices it (its ticks come from a worker; a gap of more than 2 s means the page stood still) and does not take
+  it for a network stall: Settings → Audio shows a **Page frozen by the browser** row (how many, the longest). To
+  avoid it, in Chrome open **Settings → Performance** and add the board (e.g. `ftdx10-remote.local`) to the sites
+  that are always kept active, or turn Memory Saver / Energy Saver off.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).
